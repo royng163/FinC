@@ -386,11 +386,15 @@ docs/            SYSTEM_DESIGN.md, TECH_STACK_ANALYSIS.md
 
 ---
 
-## Deferred enhancements
+## Feature requirements
 
-- FIFO lot tracking + tax-lot reporting (start with average cost).
-- Shared/household ledgers (ledger_access table designed above).
-- OIDC / passkeys auth.
-- Import (CSV/OFX) from banks/brokers.
-- Recurring splits.
-- Receipt/bill image storage (add MinIO when needed).
+See [FEATURES.md](FEATURES.md) for complete feature list with prioritization.
+
+### MVP (Phase 1)
+Core expense tracking, portfolio management, bill splitting, recurring transactions, multi-currency, market data, performance/rebalancing, reporting, Docker deployment.
+
+### Phase 2 (After MVP)
+Bill images, rules/auto-categorization, piggy banks, import/export, 2FA, dark mode, watchlists, FIFO lots.
+
+### Phase 3 (Future)
+Shared ledgers, recurring splits, plugin system, bank/broker API integrations, web/desktop builds, tax reports.
