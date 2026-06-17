@@ -101,6 +101,12 @@ Comprehensive feature list comparing FinC with similar apps (Firefly III, Ghostf
 - [ ] Tags (CRUD + association)
 - [ ] Budgets (CRUD + spent-vs-limit)
 
+#### Credit Card Management
+- [ ] Credit card account type
+- [ ] Payment cycle tracking (due date, payment date)
+- [ ] Outstanding balance
+- [ ] Minimum payment tracking
+
 #### Expense UX
 - [ ] Transaction list with filters (date, category, account, type)
 - [ ] Transaction detail view
@@ -238,7 +244,7 @@ Comprehensive feature list comparing FinC with similar apps (Firefly III, Ghostf
 | **Bill Splitting** | Yes | No | No | No |
 | **Multi-Currency** | Yes | Yes | Yes | Yes |
 | **Recurring** | Yes | Yes | No | Yes |
-| **Budgets** | Yes | Yes | No | No |
+| **Budgets** | Phase 2 | Yes | No | No |
 | **Tags** | Yes | Yes | No | No |
 | **TWR/XIRR** | Yes | No | Yes (ROAI) | No |
 | **Rebalancing** | Yes | No | No | No |
@@ -246,6 +252,7 @@ Comprehensive feature list comparing FinC with similar apps (Firefly III, Ghostf
 | **Self-Hosted** | Yes | Yes | Yes | Yes |
 | **API-First** | Yes | Yes | Yes | No |
 | **Bill Images** | Phase 2 | Yes | No | No |
+| **Credit Cards** | Yes | Yes | No | No |
 | **Rules/Auto** | Phase 2 | Yes | No | No |
 | **Import/Export** | Phase 2 | Yes | Yes | Yes |
 | **2FA** | Phase 2 | Yes | No | No |
