@@ -45,3 +45,37 @@ docs/            # SYSTEM_DESIGN.md, TECH_STACK_ANALYSIS.md, SDLC.md
 - Auth: Bearer JWT
 - Response: `{ "data": [...], "meta": { "total": 100 } }`
 - Errors: `{ "detail": "Error message" }`
+
+## Git Workflow
+
+### Commit Order
+- **Backend changes first** if frontend depends on new API
+- **Generate Dart client** after backend commit, before frontend commit
+- **Frontend commits after** client is regenerated
+
+### Commit Convention
+```
+feat(scope): description
+fix(scope): description
+chore(scope: description
+```
+Scopes: `auth`, `ledger`, `splits`, `portfolio`, `marketdata`, `ui`, `client`, `deploy`
+
+### Example: New Feature
+```bash
+# 1. Backend
+git commit -m "feat(ledger): add Account CRUD endpoints"
+
+# 2. Generate client
+dart run build_runner build
+git commit -m "chore(client): regenerate Dart client from OpenAPI"
+
+# 3. Frontend
+git commit -m "feat(ui): add account list and creation screens"
+```
+
+### Rules
+- Never commit directly to `master`
+- Feature branches: `feature/short-description`
+- One logical change per commit
+- Run lint before committing
