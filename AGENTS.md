@@ -1,0 +1,104 @@
+# FinC Project Rules
+
+Canonical instructions for code agents. Coding agents load this file directly from the repo root, so
+keep it authoritative and update its current-state section whenever the repo shape changes.
+
+## What this is
+
+Self-hosted personal finance app: expense tracking (qianjiapp-style) with group bill splitting, plus
+portfolio management across multiple broker accounts. FastAPI + PostgreSQL + Flutter, with a
+double-entry ledger as the accounting core.
+
+## Read first
+
+- `docs/SYSTEM_DESIGN.md`: data model, accounting rules, open decisions
+- `docs/FEATURES.md`: scope and current status
+- `docs/TECH_STACK_ANALYSIS.md`: stack decisions and consequences
+- `docs/SDLC.md`: milestones, quality gates, git workflow
+
+## Current state
+
+Keep this section honest; update it when the repo changes.
+
+- Backend: auth foundation only. First-run admin setup, login, refresh rotation, logout, `/me`, and
+  `refresh_sessions` exist. No ledger, splits, portfolio, market data, or reporting yet. v1 is a
+  single-user self-host: first-run setup creates the admin, then registration closes.
+- Client: not scaffolded. `client/` has a placeholder README. The old Flutter/Firebase app is on
+  `legacy/firebase-version`; it is a UI reference, not the current client. Offline support is
+  append-only creates, not offline edits.
+- Deploy: Compose runs migrations, then the API and Caddy. The worker and Redis are intentionally
+  absent until Stage 5. Integration tests need Docker and skip without it.
+
+## Commands
+
+Backend, from `backend/`:
+
+```bash
+uv sync --extra dev
+uv run ruff check . && uv run ruff format --check .
+uv run mypy app
+uv run pytest
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
+```
+
+`uv run pytest` skips integration tests when Docker is unavailable; CI runs them.
+
+Client, from `client/` once scaffolded: `flutter analyze`, `flutter test`,
+`dart run build_runner build`.
+
+## Invariants (never violate)
+
+1. **Double-entry**: every transaction's postings balance in base currency (`sum(base_amount) = 0`).
+   Money is `Decimal` and PostgreSQL `NUMERIC`, never float. Every posting stores its currency,
+   `base_amount`, and the FX rate used.
+2. **Ledger scope**: every financial row belongs to a ledger. Resolve the active ledger and verify
+   membership on every query. `user_id` alone is not sufficient once shared or household ledgers
+   exist.
+3. **Portfolio spans brokers**: holdings and allocation queries aggregate across all broker accounts
+   in the ledger.
+4. **Postings are immutable**: description, payee, note, and tags may be edited in place. Changing an
+   amount, account, or date creates a reversal plus a replacement. Delete is a void. Do not expose a
+   hard-delete endpoint for financial rows.
+5. **One source of truth per number**: account balances come from postings, receivable balances from
+   receivable accounts, and portfolio value from positions and prices. Do not store a second cached
+   copy without a rebuild path.
+6. **No FX accounting in v1**: foreign-currency accounts hold balances in their own currency and
+   `base_amount` at the transaction rate. Do not post revaluation or realized/unrealized FX entries;
+   show FX impact as a report memo.
+7. **Offline is append-only**: the client may queue new transactions and splits. Offline edits, voids,
+   settlements, and conflict resolution are out of scope. Server-side duplicate UUIDs are idempotent.
+
+## Module map
+
+```
+backend/app/core/         config, security, database session, dependencies
+backend/app/auth/         users, registration, login, refresh sessions
+backend/app/ledger/       accounts, categories, transactions, postings, budgets, recurring, FX
+backend/app/splits/       contacts, split groups, split details, settlements
+backend/app/portfolio/    brokers, instruments, trades, holdings, performance, rebalancing
+backend/app/marketdata/   provider interface, adapters, price cache
+backend/app/reporting/    aggregate report endpoints
+backend/app/worker/       scheduled jobs (recurring, prices, snapshots)
+```
+
+## API conventions
+
+- Base path `/api/v1`, Bearer access token.
+- Money values are JSON strings (`"100.50"`), never JSON floats. Include a separate currency code.
+- Errors carry a stable machine code plus an English fallback, so clients can localize without
+  parsing messages. The current auth code still returns `{ "detail": "..." }`; migrate it when the
+  shared error handler lands.
+- Transaction lists use cursor pagination. Small config lists may use limit/offset.
+- Regenerate the Dart client after every OpenAPI change; never hand-edit generated code.
+
+## Git
+
+- `master` is the only long-lived branch. Use short-lived `feature/...` branches; never commit
+  directly to `master`.
+- Conventional commits: `feat(scope): ...`, `fix(scope): ...`, `chore(scope): ...`,
+  `docs(scope): ...`, `test(scope): ...`.
+- Scopes: `auth`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, `ui`, `client`,
+  `deploy`, `docs`.
+- Backend first, then regenerate the client, then client changes.
+- Do not run `git push`.

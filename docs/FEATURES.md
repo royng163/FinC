@@ -1,271 +1,241 @@
-# FinC — Feature Requirements
+# Features and Scope
 
-Comprehensive feature list comparing FinC with similar apps (Firefly III, Ghostfolio, Beancount, Qianjiapp).
+Status date: 2026-10-25. **Done** means implemented and tested in this repository. **Partial** means
+some code exists but the user-facing flow is incomplete. Everything else is planned.
 
----
+## 1. Scope decisions
 
-## 1. Features We've Defined (in SYSTEM_DESIGN.md)
+Both domains are in scope, with a longer timeline than the original 10 weeks. Expense tracking plus
+splits ships first:
 
-### Core Expense Tracking
-- [x] Double-entry ledger (postings sum to zero)
-- [x] Accounts (asset, liability, income, expense, equity)
-- [x] Hierarchical categories (parent_id for tree)
-- [x] Tags (many-to-many with transactions)
-- [x] Transfers between accounts (two postings, no P&L)
-- [x] Multi-currency with FX gain/loss tracking
-- [x] Budgets per category/period (monthly/yearly)
-- [x] Recurring transactions (iCalendar RRULE)
-- [x] Group bill splitting (receivable tracking)
-- [x] Split groups (recurring participants)
+1. Auth -> ledger core -> expense UX -> splits -> i18n/export -> recurring/budgets ->
+   multi-currency -> portfolio -> market data -> performance -> rebalancing.
+2. Portfolio is not dropped; it is sequenced after the expense flow is usable.
+3. Single-user self-host in v1; the schema stays multi-user and `ledger_access` is present.
+4. Offline creates are append-only. Offline edits, voids, and settlements are later.
+5. Do not build the client before the ledger contract is stable.
 
-### Portfolio Management
-- [x] Multiple broker accounts
-- [x] Instrument tracking (stocks, ETFs, crypto, bonds, real estate, commodities)
-- [x] Investment transactions (buy, sell, dividend, interest, fee, deposit, withdrawal)
-- [x] Holdings derived from trades (average cost basis)
-- [x] Portfolio spans multiple brokers
-- [x] Time-weighted return (TWR)
-- [x] Money-weighted return (XIRR)
-- [x] Rebalancing suggestions (target allocation vs current)
-- [x] Pluggable market data (Yahoo, Finnhub, Alpha Vantage)
-- [x] Manual price entry fallback
+Track B (portfolio first) is no longer the plan. It remains a useful ordering only if the expense
+flow stalls.
 
-### Infrastructure
-- [x] Multi-user with JWT auth
-- [x] Multiple ledgers per user
-- [x] Self-hosted (Docker Compose)
-- [x] API-first (OpenAPI -> generated Dart client)
-- [x] Background jobs (ARQ: recurring, prices, snapshots)
+## 2. Foundation before UI
 
----
+These are cheap now and expensive later. Treat them as MVP even if the UI comes later.
 
-## 2. Features Similar Apps Support (That We Haven't Defined)
+- [ ] **i18n/l10n:** English first, ARB + `gen_l10n`, locale-aware dates/numbers/currency, no
+      hardcoded strings. Backend returns error codes, not localized prose. `zh-Hans` is additive.
+- [ ] **Timezone and dates:** IANA timezone in settings; transaction `date` is a local `DATE`;
+      timestamps are UTC.
+- [ ] **Money contract:** `Decimal`/`NUMERIC`, money as JSON strings, currency minor units,
+      largest-remainder splits, one rounding mode.
+- [ ] **Idempotency:** client-generated UUIDs for transactions and accounts; retries cannot
+      double-post.
+- [ ] **Offline create queue:** Drift local store and an append-only outbox for new transactions and
+      splits. No offline edits, voids, or settlements.
+- [ ] **Ledger scope:** `ledger_access` from day one; authorization tests for cross-ledger access.
+- [ ] **Immutable ledger:** metadata edits in place, money changes via reversal, delete is a void;
+      audit trail for admin actions.
+- [ ] **Export and backup:** full JSON export with a schema version, CSV transactions, tested
+      `pg_dump`/restore procedure.
+- [ ] **Auth sessions:** refresh rotation, logout, `/me`, first-run admin setup, registration closed
+      after the first user, admin password reset.
+- [ ] **Design tokens:** light/dark theme, accessible contrast, no hardcoded colors in widgets.
 
-### From Firefly III (23.7k stars)
-- [ ] **Piggy banks** — savings goals (save toward a target amount)
-- [ ] **Rules** — auto-categorization based on conditions (e.g., "if description contains 'Uber', categorize as Transport")
-- [ ] **Credit card management** — payment cycles, due dates
-- [ ] **Liability tracking** — loans, mortgages with interest calculation
-- [ ] **CSV/OFX import** — import from bank statements
-- [ ] **Export** — CSV, QIF, XML export
-- [ ] **2FA authentication** — TOTP-based two-factor auth
-- [ ] **Webhooks** — notify external services on transactions
-- [ ] **Multi-language support** — i18n
-- [ ] **Bill images** — attach receipts/photos to transactions
-- [ ] **Autocomplete** — payee suggestions from history
-- [ ] **Quick entry** — template-based fast transaction entry
+## 3. Track A: expense tracking + splits
 
-### From Ghostfolio (8.7k stars)
-- [ ] **Watchlists** — track instruments without owning them
-- [ ] **Dividend tracking** — dividend history and projections
-- [ ] **Asset allocation charts** — visual breakdown by class/region/sector
-- [ ] **Risk analysis** — concentration risk, diversification score
-- [ ] **Benchmark comparison** — compare portfolio vs index (S&P 500, etc.)
-- [ ] **Export** — portfolio data export
-- [ ] **Dark mode** — UI theme toggle
+### Auth and users
 
-### From Beancount (5.7k stars)
-- [ ] **Query language** — custom queries over transactions
-- [ ] **Plugin system** — extend with custom logic
-- [ ] **FIFO lot tracking** — tax-lot accounting
-- [ ] **Price database** — historical prices with source tracking
+- [x] User registration endpoint with email and password (`POST /api/v1/auth/register`)
+- [x] Login and refresh tokens (`POST /api/v1/auth/login`, `/refresh`)
+- [x] Argon2 password hashing
+- [x] First-run admin setup and registration closure after the first user
+- [x] `/me`, logout, logout all sessions
+- [x] Refresh token rotation and reuse detection
+- [ ] User settings: locale, timezone, display currency, theme, fiscal year
+- [ ] Admin user management and password reset via CLI
+- [ ] Rate limiting on login and registration
+- [ ] Delete account with export-first confirmation
+- [ ] 2FA (Phase 2)
 
-### From Qianjiapp
-- [ ] **Bill images** — receipt photos
-- [ ] **Reimbursement tracking** — mark transactions as reimbursable
-- [ ] **Calendar view** — transactions by date
-- [ ] **Custom start day** — monthly budget start date
-- [ ] **Pinyin search** — Chinese character search
-- [ ] **Data export** — CSV, Excel export
+### Ledger core
 
----
-
-## 3. Final Feature List (Prioritized)
-
-### MVP (Must Have for Launch)
-
-#### Auth & User Management
-- [ ] User registration (email + password)
-- [ ] Login (JWT access + refresh tokens)
-- [ ] Password hashing (argon2)
-- [ ] User settings (base currency, theme)
-- [ ] Multi-user support
-
-#### Ledger Core
-- [ ] Account CRUD (asset, liability, income, expense, equity)
-- [ ] Category tree (hierarchical income/expense)
-- [ ] Transaction + posting creation (zero-sum invariant)
+- [ ] Account CRUD: asset, liability, income, expense, equity
+- [ ] Hierarchical categories (`parent_id`)
+- [ ] Transaction and posting creation with the zero-sum invariant
 - [ ] Balance calculation per account
-- [ ] Net worth calculation
+- [ ] Net worth
 - [ ] Transfers between accounts
-- [ ] Tags (CRUD + association)
-- [ ] Budgets (CRUD + spent-vs-limit)
+- [ ] Tags
+- [ ] Void/reversal flow
+- [ ] Ledger switcher and ledger settings
+- [ ] Default chart of accounts for new ledgers, with stable category keys
 
-#### Credit Card Management
-- [ ] Credit card account type
-- [ ] Payment cycle tracking (due date, payment date)
-- [ ] Outstanding balance
-- [ ] Minimum payment tracking
+### Expense UX
 
-#### Expense UX
-- [ ] Transaction list with filters (date, category, account, type)
-- [ ] Transaction detail view
-- [ ] Add/edit transaction with calculator input
-- [ ] Category management (add, edit, delete, reorder)
+- [ ] Transaction list with date, account, category, tag, and type filters
+- [ ] Cursor pagination
+- [ ] Transaction detail
+- [ ] Add/edit transaction with calculator input and locale-aware amount parsing
+- [ ] Category management
 - [ ] Tag management
-- [ ] Budget view with progress
+- [ ] Quick entry and payee autocomplete (Phase 2)
 
-#### Group Splits
-- [ ] Split bill entry (equal, custom, percentage)
-- [ ] Split groups (recurring participants)
-- [ ] Receivable tracking per person
-- [ ] Settlement flow (mark settled, record transfer)
+### Group splits
 
-#### Recurring Transactions
-- [ ] Recurring rule CRUD (RRULE support)
-- [ ] Worker materializes due transactions daily
-- [ ] Preview of upcoming transactions
+- [ ] Contacts
+- [ ] Split groups and members
+- [ ] Split entry: equal, custom, percentage
+- [ ] Receivable tracking per contact
+- [ ] Partial settlement and settlement allocation
+- [ ] Write-off flow
+- [ ] Receivables dashboard
+- [ ] Multi-currency splits and settlements (Phase 2)
 
-#### Multi-Currency
-- [ ] FX rate storage
-- [ ] Cross-currency transactions
-- [ ] FX gain/loss tracking
+### Recurring transactions
 
-#### Portfolio Core
+- [ ] Recurring rule CRUD with RRULE
+- [ ] Worker materializes due transactions idempotently
+- [ ] Catch-up policy and cap
+- [ ] Upcoming transactions preview
+- [ ] Recurring splits (Phase 2)
+
+### Budgets
+
+- [ ] Budget CRUD per category and period
+- [ ] Spent vs limit, including child categories
+- [ ] In-app budget alerts
+- [ ] Rollover and custom period start (Phase 2)
+- [ ] Email/push notifications (Phase 2)
+
+### Multi-currency
+
+- [ ] FX rate storage with source and manual override
+- [ ] FX rate lookup with nearest-prior fallback
+- [ ] Foreign-currency accounts with balances in their own currency
+- [ ] `base_amount` and the rate used on every posting
+- [ ] Base-currency reports and net worth
+- [ ] FX impact shown as a report memo, not a ledger posting
+- [ ] No revaluation or realized/unrealized FX P&L postings in v1
+- [ ] Foreign-currency splits and settlements (Phase 2)
+- [ ] Full FX accounting with clearing and revaluation (Phase 3, if ever needed)
+
+### Credit cards
+
+- [ ] Credit card account as a liability
+- [ ] Payment as a transfer
+- [ ] Outstanding balance
+- [ ] Statement cycles, due dates, minimum payment (Phase 2)
+
+## 4. Track B: portfolio
+
+### Portfolio core
+
 - [ ] Broker account CRUD
-- [ ] Instrument CRUD (stock, ETF, crypto, etc.)
-- [ ] Investment transaction recording
-- [ ] Holdings derived from trades
-- [ ] Cost basis calculation (average cost)
-- [ ] Ledger cash linkage (deposits/withdrawals mirror)
-
-#### Market Data
-- [ ] MarketDataProvider interface
-- [ ] Yahoo Finance adapter
-- [ ] Redis quote cache
+- [ ] Instrument CRUD with symbol, exchange, currency, ISIN/FIGI
+- [ ] Provider symbol aliases
+- [ ] Investment transactions: buy, sell, dividend, interest, fee, deposit, withdrawal, transfer
+- [ ] Holdings derived from trades across all brokers
+- [ ] Average cost basis, backed by a complete trade log so FIFO lots can be replayed later
+- [ ] Ledger cash linkage and investment clearing account
 - [ ] Manual price entry
-- [ ] Daily price fetch job
 
-#### Performance & Rebalancing
-- [ ] Performance snapshots (daily)
-- [ ] TWR calculation
-- [ ] XIRR calculation
+### Market data
+
+- [ ] `MarketDataProvider` interface
+- [ ] One free adapter (Yahoo or Finnhub)
+- [ ] Price cache and daily close job
+- [ ] Manual price precedence
+- [ ] Additional adapters (Phase 2)
+- [ ] Benchmark prices (Phase 2)
+
+### Performance and rebalancing
+
+- [ ] Daily performance snapshots per broker and aggregate
+- [ ] TWR
+- [ ] XIRR
 - [ ] Target allocation CRUD
-- [ ] Rebalancing suggestions
+- [ ] Rebalancing suggestions with drift threshold, cash buffer, and minimum trade
+- [ ] Risk analysis and benchmark comparison (Phase 2)
+- [ ] FIFO lots and tax reports (Phase 2, or MVP if tax reporting is a real goal)
 
-#### Reporting
-- [ ] Dashboard (net worth, recent transactions, receivables)
-- [ ] Expense by category (pie chart)
-- [ ] Income vs expense (bar chart)
-- [ ] Cashflow over time (line chart)
-- [ ] Net worth trend (line chart)
-- [ ] Portfolio allocation (pie chart)
-- [ ] Portfolio performance (line chart)
+### Reporting
 
-#### Infrastructure
-- [ ] Docker Compose (api, worker, db, redis, proxy)
-- [ ] Alembic migrations
-- [ ] GitHub Actions CI (lint, type-check, test)
-- [ ] Health endpoint
-- [ ] Structured logging
+- [ ] Dashboard: net worth, recent transactions, receivables
+- [ ] Expense by category
+- [ ] Income vs expense
+- [ ] Cashflow over time
+- [ ] Net worth trend
+- [ ] Portfolio allocation
+- [ ] Portfolio performance
+- [ ] Export report data (CSV/JSON)
 
----
+## 5. Client
 
-### Phase 2 (After MVP Launch)
+- [ ] Flutter project scaffold with bundle id, flavors, and CI
+- [ ] Riverpod, go_router, dio, `flutter_secure_storage`, Drift
+- [ ] Generated Dart client from OpenAPI
+- [ ] First-run server URL setup for self-hosting
+- [ ] i18n setup, English strings, locale selection; `zh-Hans` additive
+- [ ] Light/dark theme from design tokens
+- [ ] Auth screens, first-run setup, session restore
+- [ ] Ledger switcher
+- [ ] Accounts, categories, transactions, splits
+- [ ] Portfolio and reports
+- [ ] Offline read cache and append-only outbox for new transactions and splits
+- [ ] Offline edits, voids, and settlements (Phase 3)
+- [ ] Flutter web/desktop builds (decided later)
+- [ ] Biometric app lock (Phase 2)
 
-#### Enhanced Expense Tracking
-- [ ] Bill/receipt image storage (MinIO)
-- [ ] Reimbursement tracking
-- [ ] Credit card payment cycles
-- [ ] Liability tracking (loans, mortgages)
-- [ ] Piggy banks (savings goals)
-- [ ] Transaction rules (auto-categorization)
-- [ ] Quick entry templates
-- [ ] Payee autocomplete
+## 6. Infrastructure
 
-#### Enhanced Portfolio
-- [ ] FIFO lot tracking (tax-lot accounting)
-- [ ] Watchlists (track without owning)
-- [ ] Dividend tracking & projections
-- [ ] Benchmark comparison (vs S&P 500, etc.)
-- [ ] Risk analysis (concentration, diversification)
-- [ ] Additional market data adapters (Finnhub, Alpha Vantage)
+- [ ] Docker Compose dev and prod variants
+- [ ] Migrations run on deploy
+- [ ] Health and readiness endpoints
+- [ ] Structured logs and request ids
+- [ ] GitHub Actions: backend lint/type/test, client analyze/test, Docker build
+- [ ] Dependency audit (`pip-audit`, `uv audit`)
+- [ ] Backups and restore drill
+- [ ] Seed/demo data script
+- [ ] Caddy TLS configuration with a real domain
+- [ ] Metrics and tracing (optional, later)
 
-#### Import/Export
-- [ ] CSV import (bank statements)
-- [ ] OFX import
-- [ ] CSV/QIF export
-- [ ] Portfolio data export
+## 7. Phase 2 and later
 
-#### Auth Enhancements
-- [ ] 2FA (TOTP)
-- [ ] OIDC/SSO (Google, Apple)
-- [ ] API key authentication
-- [ ] Session management
+Phase 2:
 
-#### UI/UX
-- [ ] Dark mode
-- [ ] Calendar view
-- [ ] Search (full-text)
-- [ ] Custom start day for monthly budgets
-- [ ] Multi-language support (i18n)
+- Bill/receipt images (local volume or MinIO), attachment upload from mobile
+- CSV/OFX import
+- Rules and auto-categorization
+- Payee autocomplete and quick-entry templates
+- Piggy banks and savings goals
+- Loan/mortgage tracking
+- Credit card statement cycles
+- FIFO lots, realized P&L, tax reports
+- Watchlists, dividend projections, benchmark comparison, risk analysis
+- 2FA, OIDC/SSO, API keys, session management
+- Email/push notifications
+- Calendar view
+- Full-text and pinyin search
+- Recurring splits
+- Shared/household ledgers (schema is ready in v1; UI and invitations later)
+- Flutter web and desktop builds (decided after mobile)
 
----
+Phase 3 or not planned:
 
-### Phase 3 (Future Enhancements)
+- Offline edits, voids, and settlements (requires a real sync and conflict design)
+- Bank API connections (Plaid, Nordigen)
+- Broker API connections (Alpaca, Interactive Brokers)
+- Automatic trade execution
+- Custom query language
+- Plugin system
+- Webhooks
+- Accounting software export (QuickBooks, Xero)
+- Tax filing
+- Kubernetes deployment
 
-#### Advanced Features
-- [ ] Shared/household ledgers
-- [ ] Recurring splits
-- [ ] Webhooks (notify external services)
-- [ ] Custom query language
-- [ ] Plugin system
-- [ ] Tax report generation
+## 8. Differentiators
 
-#### Platform Expansion
-- [ ] Flutter web build
-- [ ] Flutter desktop builds (macOS, Windows, Linux)
-- [ ] Progressive Web App (PWA)
-
-#### Integrations
-- [ ] Bank API connections (Plaid, Nordigen)
-- [ ] Broker API connections (Alpaca, Interactive Brokers)
-- [ ] Accounting software export (QuickBooks, Xero)
-
----
-
-## 4. Feature Comparison Matrix
-
-| Feature | FinC (MVP) | Firefly III | Ghostfolio | Beancount |
-|---------|------------|-------------|------------|-----------|
-| **Expense Tracking** | Yes | Yes | No | Yes |
-| **Portfolio Tracking** | Yes | No | Yes | Yes |
-| **Double-Entry** | Yes | Yes | No | Yes |
-| **Bill Splitting** | Yes | No | No | No |
-| **Multi-Currency** | Yes | Yes | Yes | Yes |
-| **Recurring** | Yes | Yes | No | Yes |
-| **Budgets** | Phase 2 | Yes | No | No |
-| **Tags** | Yes | Yes | No | No |
-| **TWR/XIRR** | Yes | No | Yes (ROAI) | No |
-| **Rebalancing** | Yes | No | No | No |
-| **Mobile App** | Yes (Flutter) | No (Web only) | PWA | No |
-| **Self-Hosted** | Yes | Yes | Yes | Yes |
-| **API-First** | Yes | Yes | Yes | No |
-| **Bill Images** | Phase 2 | Yes | No | No |
-| **Credit Cards** | Yes | Yes | No | No |
-| **Rules/Auto** | Phase 2 | Yes | No | No |
-| **Import/Export** | Phase 2 | Yes | Yes | Yes |
-| **2FA** | Phase 2 | Yes | No | No |
-
----
-
-## 5. Unique Selling Points (FinC vs Others)
-
-1. **Only app combining expense tracking + portfolio + bill splitting**
-2. **Mobile-first** (Flutter native app, not just web)
-3. **Double-entry ledger** (accounting-grade accuracy)
-4. **Portfolio spans multiple brokers** (unified view)
-5. **Group bill splitting** (expense = my share only, not inflated)
-6. **Self-hosted** (data stays on your server)
-7. **API-first** (contract-first with OpenAPI)
-
+1. One double-entry ledger for expenses, receivables, cash, and investments.
+2. Group splitting where only your share is an expense and settlements never become income.
+3. Multi-broker portfolio with TWR/XIRR and rebalancing suggestions.
+4. Self-hosted, API-first, i18n-ready, with a real export path.

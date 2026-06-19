@@ -1,448 +1,225 @@
-# FinC — SDLC & Development Process
+# SDLC and Delivery
 
-## Overview
+Solo, AI-assisted development. Trunk-based: `master` is always deployable, feature branches are
+short-lived, and one logical change goes into each commit.
 
-This document defines the software development lifecycle for FinC, designed for solo development with code agents (AI-assisted). The process balances industry-standard practices with practical speed.
-
----
-
-## 1. Development Stages
-
-### Stage 0: Foundation (Week 1)
-
-**Goal**: Working skeleton with CI/CD, Docker, and auth.
-
-| Task | Deliverable |
-|------|-------------|
-| Initialize monorepo | `backend/`, `client/`, `deploy/`, `docs/` |
-| Docker Compose | `api`, `worker`, `db`, `redis`, `proxy` running |
-| FastAPI skeleton | `/health` endpoint, OpenAPI auto-generated |
-| SQLAlchemy + Alembic | Base models, first migration |
-| JWT auth | Register, login, refresh endpoints |
-| Flutter shell | Login screen, API client generated from OpenAPI |
-| GitHub Actions CI | Lint (ruff), type-check (mypy), test (pytest) |
-| AGENTS.md | Code agent context file |
-
-**Exit criteria**: `docker compose up` runs all services. CI passes. Can register and login via API.
+The order below follows Track A (expense tracking + splits). Track B (portfolio first) swaps the
+splits and portfolio stages. Do not build UI before the ledger contract is stable.
 
 ---
 
-### Stage 1: Ledger Core (Weeks 2-3)
+## 1. Milestones
 
-**Goal**: Double-entry accounting working end-to-end.
+### Stage 0: Foundation (partial)
 
-| Task | Deliverable |
-|------|-------------|
-| Account CRUD | Create/read/update accounts (asset, liability, income, expense, equity) |
-| Category tree | Hierarchical income/expense categories via `parent_id` |
-| Transaction + postings | Create transaction with 2+ postings, zero-sum invariant enforced |
-| Balance calculation | Sum of postings per account |
-| Net worth | Sum(asset balances) - sum(liability balances) |
-| Transfers | Two-posting transaction between asset accounts |
-| Tags | Tag CRUD, transaction-tag association |
-| Budgets | Budget CRUD, spent-vs-limit query |
-| Flutter screens | Account list, transaction list, add transaction |
+Repo, Compose, FastAPI skeleton, PostgreSQL, Alembic, auth, tests, CI, health endpoint, first-run
+admin setup.
 
-**Exit criteria**: Can create accounts, log expenses, view balances, see net worth. All tests pass including zero-sum invariant.
+**Exit criteria:** `pytest` passes against a real Postgres, CI is green, first-run setup and login
+work, registration is closed after the admin exists, and `docker compose up` does not start a service
+with no code.
 
----
+### Stage 1: Ledger core
 
-### Stage 2: Expense UX (Week 4)
+Accounts, categories, transactions, postings, zero-sum invariant, balances, net worth, transfers,
+tags, ledger switcher, void/reversal, and a JSON export endpoint. Postings store `currency`,
+`base_amount`, and `fx_rate` from day one even though the multi-currency UI comes later.
 
-**Goal**: Full expense tracking matching qianjiapp features.
+**Exit criteria:** every balance is derived from postings; invariant tests cover base-currency
+balancing and rounding; cross-ledger access is denied by tests; a ledger can be exported and re-read.
 
-| Task | Deliverable |
-|------|-------------|
-| Recurring transactions | `recurring_rule` + RRULE, worker materializes daily |
-| Multi-currency | `fx_rate` table, cross-currency postings with FX gain/loss |
-| Reporting endpoints | Spend by category, income vs expense, cashflow, net-worth trend |
-| Flutter screens | Category management, budget view, reports with charts |
+### Stage 2: Client foundation
 
-**Exit criteria**: Can set up recurring transactions, log multi-currency expenses, view reports.
+Flutter scaffold, bundle id, Riverpod, `go_router`, `dio`, Drift local store and append-only outbox,
+generated Dart client, secure storage, first-run server URL, l10n, theme tokens, auth screens,
+ledger switcher.
 
----
+**Exit criteria:** login and session restore work against the real API; the English UI renders with
+no hardcoded strings and the locale plumbing is tested; an offline-created transaction replays
+without creating a duplicate.
 
-### Stage 3: Group Splits (Week 5)
+### Stage 3: Expense UX
 
-**Goal**: Bill splitting that doesn't distort expense/income.
+Transaction list and filters, detail, add/edit with locale-aware amount input, category and tag
+management, dashboard basics.
 
-| Task | Deliverable |
-|------|-------------|
-| Split service | Creates postings + `split_detail` |
-| Receivable tracking | Per-person balance from unsettled shares |
-| Settlement flow | Mark settled, or record transfer + mark settled |
-| Split groups | Recurring groups (Office Lunch Crew) |
-| Flutter screens | Split entry, settle flow, receivables dashboard |
+**Exit criteria:** a full expense/income/transfer flow works on device; reports match ledger totals.
 
-**Exit criteria**: Can record $300 dinner, my share $100, friends owe $200. Settlement reduces receivable, not income.
+### Stage 4: Splits
 
----
+Contacts, split groups, split entry, receivables, partial settlement, write-off, receivables
+dashboard.
 
-### Stage 4: Portfolio Core (Weeks 6-7)
+**Exit criteria:** the $300 dinner case produces $100 expense and $200 receivable; a repayment
+reduces the receivable and creates no income; split shares sum exactly.
 
-**Goal**: Investment tracking across multiple brokers.
+### Stage 5: Recurring and budgets
 
-| Task | Deliverable |
-|------|-------------|
-| Broker account CRUD | Create/read broker accounts |
-| Instrument CRUD | Create instruments (stock, ETF, crypto, etc.) |
-| Investment transactions | Record buy/sell/dividend/deposit/withdrawal |
-| Derived holdings | Calculate current positions from trades |
-| Cost basis | Average cost default, FIFO later |
-| Ledger cash linkage | Deposits/withdrawals mirror into ledger postings |
-| Flutter screens | Broker list, instrument list, trade entry, holdings view |
+RRULE worker, idempotent materialization, catch-up policy, budget CRUD, spent-vs-limit, in-app
+alerts.
 
-**Exit criteria**: Can add broker, record trades, see holdings with cost basis.
+**Exit criteria:** worker retries do not duplicate transactions; budgets include child categories;
+missed runs are handled predictably.
 
----
+### Stage 6: Multi-currency
 
-### Stage 5: Market Data (Week 8)
+FX rates, manual override, nearest-prior lookup, foreign-currency accounts, `base_amount` on every
+posting, and base-currency reporting. No revaluation or realized/unrealized FX postings in v1; FX
+impact is a memo.
 
-**Goal**: Live prices and historical data.
+**Exit criteria:** historical reports do not change when rates are updated; cross-currency
+transactions balance in base value; foreign balances are valued for net worth without posting
+revaluation entries; rounding is tested.
 
-| Task | Deliverable |
-|------|-------------|
-| MarketDataProvider interface | Strategy pattern for pluggable feeds |
-| Yahoo adapter | yfinance-based quote and historical |
-| Finnhub adapter | REST-based quote and historical |
-| Redis cache | Cache quotes, TTL-based |
-| Manual price entry | Fallback for untracked instruments |
-| Daily price job | Worker fetches closing prices, writes `price` table |
+### Stage 7: Portfolio core
 
-**Exit criteria**: Can fetch live quotes, view price history, manual fallback works.
+Brokers, instruments, aliases, trades, holdings across brokers, average cost, manual prices, ledger
+cash linkage.
 
----
+**Exit criteria:** holdings and cost basis match a known trade sequence; broker cash reconciles with
+the ledger; net worth does not double-count cash.
 
-### Stage 6: Performance & Rebalancing (Week 9)
+### Stage 8: Market data and performance
 
-**Goal**: Portfolio analytics and rebalancing suggestions.
+One provider adapter, daily price job, snapshots, TWR, XIRR.
 
-| Task | Deliverable |
-|------|-------------|
-| Performance snapshots | Daily job records market_value, cost_basis, net_cashflow |
-| TWR calculation | Time-weighted return from snapshots |
-| XIRR calculation | Money-weighted return via scipy.optimize |
-| Rebalancing engine | Compare current vs target allocation, suggest trades |
-| Flutter screens | Performance charts, allocation pie, rebalance view |
+**Exit criteria:** TWR matches a hand-computed scenario; XIRR matches known-answer cashflows; missing
+prices mark snapshots incomplete instead of producing a silent wrong return.
 
-**Exit criteria**: Can view TWR/XIRR, see rebalancing suggestions with specific buy/sell amounts.
+### Stage 9: Rebalancing and reporting
+
+Target allocations, drift, suggested trades, dashboard and report endpoints, charts.
+
+**Exit criteria:** suggestions reach target weights within tolerance and respect cash and minimum
+trade constraints.
+
+### Stage 10: Hardening
+
+Import, backups and restore drill, rate limits, observability, seed data, e2e smoke, docs.
+
+**Exit criteria:** a fresh self-host can be backed up and restored; a full export round-trips; CI
+covers lint, types, tests, migrations, and client compilation.
 
 ---
 
-### Stage 7: Polish & Production (Week 10)
+## 2. Definition of done
 
-**Goal**: Production-ready, documented, deployable.
+A change is done when:
 
-| Task | Deliverable |
-|------|-------------|
-| Error handling | Consistent error responses, logging |
-| Rate limiting | API rate limiting |
-| Seed/demo data | Sample data for testing |
-| Documentation | API docs, user guide |
-| App store prep | Screenshots, descriptions, privacy policy |
-| Final testing | End-to-end manual test, all CI passing |
-
-**Exit criteria**: Can `docker compose up` and use the full app. CI green. Ready for deployment.
-
----
-
-## 2. Git Strategy
-
-### Branch Model: Simplified Git Flow
-
-```
-main                    # Production-ready, always deployable
-├── develop             # Integration branch, next release
-│   ├── feature/xxx     # Feature branches
-│   ├── fix/xxx         # Bug fix branches
-│   └── refactor/xxx    # Refactor branches
-```
-
-### Rules
-
-1. **`main`** is always stable. Never push directly. Only via PR from `develop`.
-2. **`develop`** is the working branch. All feature branches merge here.
-3. **Feature branches** are short-lived (1-3 days max). Name: `feature/short-description`.
-4. **Commits** are atomic and descriptive. No "WIP" or "fix stuff".
-
-### Commit Convention
-
-```
-<type>(<scope>): <description>
-
-[optional body]
-
-[optional footer]
-```
-
-**Types**:
-- `feat`: New feature
-- `fix`: Bug fix
-- `refactor`: Code restructure (no behavior change)
-- `test`: Adding/fixing tests
-- `docs`: Documentation
-- `chore`: Build, CI, config
-- `style`: Formatting, no code change
-
-**Examples**:
-```
-feat(ledger): add transaction creation with zero-sum invariant
-fix(splits): correct receivable calculation for partial settlement
-refactor(portfolio): extract holdings calculation to service
-test(ledger): add invariant tests for cross-currency transactions
-docs(api): add OpenAPI descriptions for split endpoints
-```
-
-### Workflow
-
-```bash
-# Start new feature
-git checkout develop
-git pull
-git checkout -b feature/add-recurring-transactions
-
-# Work on feature (multiple commits)
-git add backend/app/ledger/recurring.py
-git commit -m "feat(ledger): add recurring rule model"
-git add backend/tests/test_recurring.py
-git commit -m "test(ledger): add recurring rule tests"
-
-# Push and create PR
-git push -u origin feature/add-recurring-transactions
-# Create PR: feature/add-recurring-transactions -> develop
-
-# After review/CI passes, merge
-# Delete feature branch
-
-# Periodically: develop -> main (release)
-```
-
-### PR Requirements
-
-- [ ] CI passes (lint, type-check, tests)
-- [ ] No decrease in test coverage
-- [ ] API docs updated (if endpoint changes)
-- [ ] Database migration included (if schema changes)
+- [ ] The behavior is implemented in the correct module, not in a router or widget.
+- [ ] Tests cover the happy path, the invariant, and the error path.
+- [ ] `ruff check`, `ruff format --check`, `mypy`, and `pytest` pass.
+- [ ] A migration exists and upgrades a fresh database (if the schema changed).
+- [ ] OpenAPI is updated and the Dart client is regenerated and compiles (if the API changed).
+- [ ] New user-facing strings are in ARB files, with the default locale updated; `zh-Hans` follows
+      when that locale lands.
+- [ ] Money is `Decimal`/`NUMERIC` and dates respect the user timezone.
+- [ ] No secrets, tokens, or raw financial payloads in logs.
+- [ ] The relevant docs are updated, including the current-state section in `AGENTS.md` if the repo
+      shape changed.
 
 ---
 
-## 3. Code Agent Development Strategy
+## 3. Testing strategy
 
-### How to Work with Code Agents
+**Unit:** money rounding, largest-remainder splits, sign conventions, FX conversion, RRULE
+calculation, TWR, XIRR, rebalancing. These are pure functions and should not need a database.
 
-Code agents (like MiMoCode, Cursor, Copilot) work best with clear, bounded tasks. Don't give them the entire app — give them a specific module with context.
+**Integration:** real PostgreSQL through testcontainers. Cover auth isolation, ledger invariants,
+idempotent retries, void/reversal, recurring uniqueness, settlement allocation, and portfolio cash
+linkage. Run Alembic migrations in the test setup, not `create_all`, so migrations are tested.
 
-### Task Batching
+**Property-based:** Hypothesis for "postings sum to zero", "split shares sum to total", and
+"rounding never creates or destroys money".
 
-Break work into **atomic tasks** that can be completed in one session:
+**Contract:** OpenAPI schema snapshot and a generated Dart client compile step.
 
-```
-BAD:  "Build the entire ledger module"
-GOOD: "Create the Account model with SQLAlchemy, including type enum 
-       (asset, liability, income, expense, equity), and Alembic migration"
-```
+**Client:** widget tests in English now and `zh-Hans` when it lands, formatting golden tests, form
+validation, and offline outbox tests: queued create, retry, duplicate UUID, ordering, and refresh
+after replay.
 
-### Context Files
+**End to end:** Compose with seed data, then a scripted smoke flow: first-run setup, create ledger
+and accounts, add an expense online and one offline, sync, split dinner, settle, add broker and
+trade, view holdings and net worth.
 
-Provide code agents with:
-
-1. **AGENTS.md** — Project rules, architecture, conventions
-2. **Relevant model files** — Show existing models they need to follow
-3. **Test examples** — Show testing patterns
-4. **API conventions** — Response format, auth, pagination
-
-### Task Template for Code Agents
-
-```markdown
-## Task: [Short description]
-
-### Context
-- Working on: [module name]
-- Related files: [list files to read]
-- Follow patterns from: [example file]
-
-### Requirements
-1. [Specific requirement 1]
-2. [Specific requirement 2]
-3. [Specific requirement 3]
-
-### Constraints
-- Use Decimal for money (never float)
-- All queries must filter by user_id
-- Follow existing code style in [file]
-
-### Testing
-- Add tests in [test file]
-- Test zero-sum invariant
-- Test error cases
-
-### Definition of Done
-- [ ] Code written
-- [ ] Tests pass
-- [ ] No lint errors
-- [ ] Migration created (if schema change)
-```
-
-### Recommended Development Order
-
-1. **Backend first** — Get API working before UI
-2. **Models before routes** — Define data model, then endpoints
-3. **Tests before features** — Write test first, then implement
-4. **Core before UI** — Ledger core before Flutter screens
-
-### Code Agent Session Management
-
-Each code agent session should:
-1. Read AGENTS.md and relevant context files
-2. Understand the current task boundaries
-3. Make focused changes (1-3 files typically)
-4. Run tests to verify
-5. Commit with descriptive message
-
-### File Ownership
-
-To avoid conflicts between agents:
-
-| Area | Owner | Notes |
-|------|-------|-------|
-| `backend/app/core/` | Human | Config, security — rarely changes |
-| `backend/app/ledger/` | Agent A | Double-entry core |
-| `backend/app/splits/` | Agent B | Group bill splitting |
-| `backend/app/portfolio/` | Agent C | Investment tracking |
-| `backend/app/marketdata/` | Agent D | Price feeds |
-| `client/lib/features/` | Agent E | Flutter screens |
-| `deploy/` | Human | Infrastructure |
+**Test hygiene:** one Postgres container per session, transactional rollback or table truncation per
+test, factory fixtures, no shared mutable state, no order dependence.
 
 ---
 
-## 4. Quality Gates
+## 4. Git workflow
 
-### Pre-commit (Automated)
+- `master` is the only long-lived branch. Never commit directly to it.
+- Feature branches: `feature/short-description`, `fix/short-description`.
+- Conventional commits: `feat(scope): ...`, `fix(scope): ...`, `refactor(scope): ...`,
+  `test(scope): ...`, `docs(scope): ...`, `chore(scope): ...`.
+- Scopes: `auth`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, `ui`, `client`,
+  `deploy`, `docs`.
+- Backend first. If the API changed, regenerate the Dart client and commit it before the client
+  change.
+- One logical change per commit. Do not mix formatting, refactoring, and behavior in one commit.
+- Do not run `git push` unless explicitly asked.
 
-```yaml
-# .pre-commit-config.yaml
-repos:
-  - repo: local
-    hooks:
-      - id: ruff
-        name: ruff lint
-        entry: ruff check
-        language: system
-      - id: ruff-format
-        name: ruff format
-        entry: ruff format --check
-        language: system
-      - id: mypy
-        name: mypy
-        entry: mypy backend/app
-        language: system
-```
+Before merging:
 
-### CI Pipeline (GitHub Actions)
-
-```yaml
-# .github/workflows/ci.yml
-name: CI
-on: [push, pull_request]
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: finc_test
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-        ports: ['5432:5432']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install -e backend[dev]
-      - run: ruff check backend/
-      - run: mypy backend/app
-      - run: cd backend && pytest --tb=short
-  
-  flutter:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-      - run: cd client && flutter analyze
-      - run: cd client && flutter test
-```
-
-### Manual Review Checklist
-
-Before merging to `develop`:
-- [ ] Feature works end-to-end
-- [ ] No regressions in existing features
-- [ ] Error handling is appropriate
-- [ ] No sensitive data in logs
-- [ ] Database migration is reversible
+- [ ] CI passes.
+- [ ] The feature works end to end.
+- [ ] No regression in ledger invariants or tenant isolation.
+- [ ] The migration is reversible, or the rollback path is documented.
+- [ ] The client still compiles against the generated contract.
 
 ---
 
-## 5. Release Process
+## 5. Quality gates
 
-### Versioning: Semantic Versioning
+**Pre-commit:** `ruff check`, `ruff format --check`, `mypy` on changed Python files, trailing
+whitespace, and a secret scan. Keep it fast; the full test suite belongs in CI.
 
-```
-MAJOR.MINOR.PATCH
-1.0.0 -> 1.0.1 (bug fix) -> 1.1.0 (new feature) -> 2.0.0 (breaking change)
-```
+**CI (GitHub Actions):**
 
-### Release Steps
+- Backend: `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy app`, `pytest`,
+  `alembic upgrade head`, `alembic check`.
+- Client: `flutter analyze`, `flutter test`, regenerate the API client, compile it.
+- Docker: build the API image.
+- Dependencies: `pip-audit` or `uv audit`.
 
-1. **Feature freeze on `develop`**
-2. **QA**: Full manual test on `develop`
-3. **Version bump**: Update version in `pyproject.toml` and `pubspec.yaml`
-4. **Changelog**: Update `CHANGELOG.md`
-5. **Merge `develop` -> `main`**: Create PR, wait for CI
-6. **Tag**: `git tag v1.0.0`
-7. **Deploy**: Build and push Docker images
-8. **Announce**: Release notes
+**Manual review:**
 
----
-
-## 6. Emergency Hotfix Process
-
-For critical bugs in production:
-
-```bash
-# Create hotfix from main
-git checkout main
-git pull
-git checkout -b hotfix/fix-critical-bug
-
-# Fix the bug
-# ... commit fixes ...
-
-# Merge to both main and develop
-git checkout main
-git merge hotfix/fix-critical-bug
-git tag v1.0.1
-
-git checkout develop
-git merge hotfix/fix-critical-bug
-
-# Delete hotfix branch
-git branch -d hotfix/fix-critical-bug
-```
+- Cross-ledger access is denied.
+- Money rounding and split remainders are correct.
+- Dates are local dates, timestamps are UTC.
+- No user-facing string bypasses l10n.
+- No secret in the repo or in Compose defaults.
 
 ---
 
-## Summary
+## 6. Release
 
-| Aspect | Choice |
-|--------|--------|
-| **SDLC** | Iterative, 10-week milestones |
-| **Git** | Simplified Git Flow (main, develop, feature branches) |
-| **Commits** | Conventional commits (feat, fix, refactor, test, docs) |
-| **PRs** | Required for all changes, CI must pass |
-| **Code Agents** | Atomic tasks with context files, clear boundaries |
-| **Testing** | Testcontainers for real PostgreSQL, invariant tests |
-| **CI** | GitHub Actions (lint, type-check, test) |
-| **Releases** | Semantic versioning, tagged on main |
+Use semantic versioning. A release is a tag on `master` plus a changelog entry. There are no
+production users yet; keep the process light.
+
+Self-host upgrade:
+
+1. Back up the database and volumes.
+2. Pull the new image tag.
+3. Run `alembic upgrade head`.
+4. Start the API and worker.
+5. Smoke test login, dashboard, and one transaction.
+
+Rollback: restore the backup and run the previous image tag. Do not rely on a downgrade migration
+being perfect; the backup is the rollback.
+
+---
+
+## 7. Remaining gaps after P0
+
+The backend foundation now has first-run setup, refresh sessions, `/me`, logout, CI, migrations, and
+a working Compose path. What is still missing:
+
+- `backend/uv.lock` exists; keep it current with `uv lock` when dependencies change.
+- The Flutter client is not scaffolded; `client/` contains only a placeholder README and gitignore.
+- The worker and Redis services are intentionally absent until Stage 5. Do not add a worker service
+  before the worker code exists.
+- No pre-commit config, seed data, backup script, or restore drill yet.
+- Integration tests require Docker; they are skipped on a machine without it. CI runs them.
+- Multi-currency, ledger, splits, and portfolio modules do not exist yet.

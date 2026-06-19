@@ -1,113 +1,83 @@
 # FinC
 
-Self-hosted personal finance app combining **expense tracking** (qianjiapp-style) with **portfolio management** across multiple broker accounts.
+Self-hosted personal finance app: expense tracking with group bill splitting, plus portfolio
+management across brokers. One double-entry ledger keeps expenses, receivables, cash, and
+investments consistent.
 
-## Features
+## Status
 
-### Expense Tracking
-- Double-entry ledger (GnuCash/Beancount approach)
-- Hierarchical income/expense categories
-- Transfers between accounts
-- **Group bill splitting** -- pay for a group, only your share counts as expense
-- Budgets per category/period
-- Recurring transactions (iCalendar RRULE)
-- Multi-currency with FX gain/loss tracking
-- Tags, notes, bill images
+Early foundation. What exists today:
 
-### Portfolio Management
-- Multiple broker accounts
-- Investment tracking (stocks, ETFs, crypto, bonds, real estate, commodities)
-- Holdings derived from trades (average cost / FIFO)
-- **Time-weighted return (TWR)** -- how your investments performed
-- **Money-weighted return (XIRR)** -- your actual return including timing
-- **Rebalancing suggestions** -- target allocation vs current, suggested trades
-- Pluggable market data (Yahoo, Finnhub, Alpha Vantage)
+- FastAPI backend with first-run admin setup, login, refresh token rotation, logout, and Argon2 hashing
+- PostgreSQL `users` and `refresh_sessions` tables with Alembic migrations
+- Auth and security tests; integration tests use a real PostgreSQL container
+- CI for lint, types, tests, migrations, and the Docker build
 
-### Technical
-- Self-hosted (Docker Compose)
-- API-first (OpenAPI -> generated Dart client)
-- Multi-user with JWT auth
-- Offline support (Drift/SQLite)
-- Mobile-first (Flutter: iOS/Android now, web/desktop later)
+Not built yet: ledger core, splits, portfolio, market data, reporting, background worker, Flutter
+client. The earlier Flutter/Firebase app is preserved on `legacy/firebase-version` for UI reference;
+it is not the current client.
 
-## Tech Stack
+## What it will do
 
-| Component | Technology |
-|-----------|------------|
-| Backend | FastAPI + Pydantic v2 + SQLAlchemy 2.0 |
-| Database | PostgreSQL (NUMERIC for money, never float) |
-| Cache/Queue | Redis + ARQ |
-| Auth | JWT (access+refresh) + argon2 |
-| Math | numpy / scipy (XIRR, TWR, rebalancing) |
-| Frontend | Flutter + Riverpod + Drift |
-| API Contract | OpenAPI -> generated Dart client |
-| Infrastructure | Docker Compose (5 services) |
+- **Expense tracking**: accounts, hierarchical categories, income/expense/transfers, tags, budgets,
+  recurring transactions, multi-currency.
+- **Group splitting**: pay a group bill; only your share is an expense, the rest is a receivable.
+  Settlements do not create income.
+- **Portfolio**: multiple brokers, instruments, trades, holdings, cost basis, market prices,
+  TWR/XIRR, rebalancing suggestions.
+- **Self-hosted**: Docker Compose, PostgreSQL, no paid services required.
 
-## Quick Start
+## Quick start
+
+Requirements: Docker, Python 3.12+, [uv](https://docs.astral.sh/uv/).
 
 ```bash
-# Clone
-git clone <repo-url>
-cd finC
-
-# Start services
+# 1. Database (defaults match deploy/docker-compose.yml)
 cd deploy
-cp .env.example .env
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
 
-# Backend
+# 2. Backend
 cd ../backend
-pip install -e .[dev]
-alembic upgrade head
-uvicorn app.main:app --reload
-
-# API docs
-open http://localhost:8000/docs
+uv sync --extra dev
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
 ```
 
-## Project Structure
+API docs: <http://localhost:8000/docs>
 
-```
-finC/
-├── backend/              # FastAPI backend
-│   ├── app/
-│   │   ├── core/         # Config, security, DB
-│   │   ├── auth/         # Authentication
-│   │   ├── ledger/       # Double-entry accounting
-│   │   ├── splits/       # Group bill splitting
-│   │   ├── portfolio/    # Investment tracking
-│   │   ├── marketdata/   # Price feeds
-│   │   ├── reporting/    # Reports
-│   │   └── worker/       # Background jobs
-│   ├── alembic/          # Migrations
-│   └── tests/
-├── client/               # Flutter app
-├── deploy/               # Docker Compose
-└── docs/                 # Architecture, tech decisions
-```
-
-## Architecture
-
-See [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for full architecture.
-
-Key principle: **double-entry ledger** where every transaction creates postings that sum to zero. This makes splits, transfers, and cross-currency transactions balance by construction.
-
-## Development
-
-See [docs/SDLC.md](docs/SDLC.md) for development process.
+First run: call `POST /api/v1/auth/setup` once to create the admin, or use the Swagger UI. After
+that, registration is closed by default.
 
 ```bash
-# Run tests
-cd backend && pytest
-
-# Lint
-ruff check backend/
-ruff format --check backend/
-
-# Type check
-mypy backend/app
+curl -X POST http://localhost:8000/api/v1/auth/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"change-this-password","display_name":"You"}'
 ```
+
+Tests: unit tests always run. Integration tests use testcontainers and are skipped when Docker is
+not available.
+
+```bash
+cd backend
+uv run pytest
+```
+
+## Repository layout
+
+```
+backend/   FastAPI app, Alembic migrations, tests
+client/    Flutter app (not scaffolded yet)
+deploy/    Docker Compose, Caddy, env example
+docs/      Design, features, stack decisions, SDLC
+```
+
+## Docs
+
+- [System design](docs/SYSTEM_DESIGN.md): architecture, data model, accounting rules
+- [Features](docs/FEATURES.md): scope and status
+- [Tech stack](docs/TECH_STACK_ANALYSIS.md): decisions and rejected alternatives
+- [SDLC](docs/SDLC.md): milestones, quality gates, git workflow
 
 ## License
 
-MIT
+[MIT](LICENSE)
