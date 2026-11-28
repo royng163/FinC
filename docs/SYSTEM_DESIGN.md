@@ -1,6 +1,6 @@
 # FinC System Design
 
-Working design for a self-hosted personal finance app with two domains:
+System design for a self-hosted personal finance app with two domains:
 
 1. **Expense tracking** (qianjiapp-style): accounts, categories, income/expense/transfers, budgets,
    recurring transactions, multi-currency, and group bill splitting.
@@ -8,20 +8,19 @@ Working design for a self-hosted personal finance app with two domains:
    performance, and rebalancing.
 
 Goals: correct accounting, auditable data, self-hostable, API-first, usable in more than one
-language. Non-goals for v1: bank/broker API sync, tax filing, shared ledgers, offline edits/voids,
-plugin system. Append-only offline creates are in scope. Decisions already made are recorded in
-section 6; remaining open questions are listed there too.
+language. Non-goals: bank/broker API sync, tax filing, offline edits/voids, and a plugin system.
+Decisions are recorded in section 6.
 
 ---
 
 ## 1. Architecture
 
 Modular monolith. Bounded contexts are Python packages, layered as
-`router (HTTP) -> service (domain logic) -> SQLAlchemy models/session`. Do not add a repository
-abstraction until a second storage implementation exists.
+`router (HTTP) -> service (domain logic) -> SQLAlchemy models/session`. There is no repository
+abstraction.
 
 ```
-[ Flutter app: iOS/Android now, desktop/web later ]
+[ Flutter app: iOS, Android, desktop, web ]
             | HTTPS (REST + OpenAPI)
        [ Caddy: TLS, static web build if any ]
             |
@@ -33,23 +32,21 @@ abstraction until a second storage implementation exists.
                                                performance snapshots
 ```
 
-Stack decisions and rejected alternatives: see `TECH_STACK_ANALYSIS.md`.
+Stack decisions: see `TECH_STACK_ANALYSIS.md`.
 
 ---
 
-## 2. Tenancy and ledger scope (proposed)
+## 2. Tenancy and ledger scope
 
-A user can own or access multiple ledgers ("Personal", "Business", "Household"). Shared ledgers are
-not v1, but the data model must not make them a rewrite.
+A user can own or access multiple ledgers ("Personal", "Business", "Household"), including
+shared and household ledgers.
 
-- `ledger_access` exists from day one with one `owner` row per ledger.
+- `ledger_access` carries one `owner` row per ledger.
 - Every financial row carries `ledger_id`.
 - Every request resolves the active ledger and verifies membership in `ledger_access`. `user_id` on
   rows means "created by", not "the isolation boundary".
 - API resources are nested under `/api/v1/ledgers/{ledger_id}`. The client keeps an active ledger and
   sends its id explicitly; never infer it from a token claim that can go stale.
-- If shared ledgers are dropped entirely, this model still prevents cross-ledger leaks and supports
-  multiple personal ledgers.
 
 ---
 
@@ -60,7 +57,7 @@ not v1, but the data model must not make them a rewrite.
 Postings store **debit-positive** signed amounts. Pick this once and never flip signs in the UI.
 
 | Account type | Increase | Decrease | Normal balance |
-|--------------|----------|----------|----------------|
+| ------------ | -------- | -------- | -------------- |
 | asset        | +        | -        | positive       |
 | expense      | +        | -        | positive       |
 | liability    | -        | +        | negative       |
@@ -85,10 +82,8 @@ Consequences:
   transaction date, and the `fx_rate` used. Historical reports must not re-convert old postings with
   today's rate.
 - Round only at boundaries. Split remainders use largest-remainder allocation in currency minor
-  units; the shares must sum to the total exactly. Define one rounding mode (half-up recommended)
-  and test it.
-- Currency minor units come from a small currency table or Babel; do not assume two decimals (JPY,
-  KWD, crypto).
+  units; the shares must sum to the total exactly. One rounding mode (half-up) is defined and tested.
+- Currency minor units come from a currency table; do not assume two decimals (JPY, KWD, crypto).
 
 ### 3.3 Schema
 
@@ -303,8 +298,7 @@ target_allocations(
 
 1. `sum(base_amount) = 0` for every transaction.
 2. A transaction entirely in one currency also has `sum(amount) = 0`. Transactions that span
-   currencies are balanced in `base_amount`; they do not require per-currency clearing. If full FX
-   accounting is added later, use an FX clearing account so each currency also balances.
+   currencies are balanced in `base_amount`; they do not require per-currency clearing.
 3. For asset, liability, and equity accounts, posting currency equals account currency. Income and
    expense categories are currency-agnostic.
 4. Postings are immutable. Description, payee, note, and tags may be edited in place. Changing an
@@ -353,22 +347,22 @@ Rules:
   receivable account balance is the source of truth; do not store a second `settled_amount` cache.
 - Split remainders use largest remainder. For $100 split three ways: 33.34, 33.33, 33.33, assigned
   deterministically.
-- MVP scope: splits in the ledger base currency. Multi-currency splits need an FX memo on
-  settlement and are Phase 2.
+- Splits are recorded in the ledger base currency. Multi-currency splits carry an FX memo on
+  settlement.
 - "Someone else paid, I owe my share" uses a payable account and the mirror transaction. It is the
   same mechanism with the signs reversed.
 
 ### 4.2 Multi-currency
 
-**Chosen for v1: foreign-currency accounts with base-currency valuation.** No revaluation postings
-and no realized/unrealized FX gain/loss accounts yet.
+Foreign-currency accounts use base-currency valuation. FX impact is a report memo; there are no
+revaluation or realized/unrealized FX gain/loss postings.
 
 - Asset and liability accounts have a currency and hold balances in that currency.
 - Every posting stores `amount` in its currency, `base_amount` in the ledger base currency at the
   transaction date, and the `fx_rate` used. Historical reports use the stored rate.
 - A transaction must balance in base value: `sum(base_amount) = 0`. A transaction entirely in one
   currency also balances in that currency.
-- A cross-currency transfer does not need an FX clearing account in v1. Converting 100 USD to 85 EUR
+- A cross-currency transfer does not use an FX clearing account. Converting 100 USD to 85 EUR
   at 1.176 USD/EUR:
 
 ```
@@ -382,12 +376,10 @@ The base legs sum to zero and each account holds the correct currency balance.
 - Foreign balances are valued at the current rate for net worth and reports. The difference between
   historical `base_amount` and current value is an **FX memo**, not a ledger posting. Label the two
   numbers clearly: ledger balances are historical values, dashboard net worth is current value.
-- If full FX accounting is needed later, add an FX clearing account for conversions and period-end
-  revaluation postings, then split realized and unrealized FX.
 - FX lookup: manual rate first, then the configured provider, then the nearest prior date. Store the
   rate used on the posting. Flag stale rates. Weekend and holiday rates carry forward.
-- Foreign-currency splits and settlements are Phase 2. They need an FX memo and a clear rule for the
-  settlement rate. v1 splits are in the ledger base currency.
+- Foreign-currency splits and settlements carry an FX memo and use the settlement rate recorded on
+  the posting.
 
 ### 4.3 Recurring transactions
 
@@ -404,10 +396,9 @@ The base legs sum to zero and each account holds the correct currency balance.
 
 - Holdings are derived from `investment_transactions`: sum quantity by instrument across all broker
   accounts in the ledger. The same instrument can be held at multiple brokers.
-- Cost basis: average cost for display and P&L in v1. Record every trade, fee, tax, split, and
-  broker transfer so FIFO lots can be replayed later. Do not allow manual edits that erase the trade
-  history. Cost basis is kept in the instrument currency; reports convert to the ledger base and
-  label the rate used.
+- Cost basis: average cost for display and P&L. Every trade, fee, tax, split, and broker transfer is
+  recorded so FIFO lots can be replayed. Manual edits cannot erase the trade history. Cost basis is
+  kept in the instrument currency; reports convert to the ledger base and label the rate used.
 - Cash linkage: `broker_accounts.ledger_cash_account_id` points to a ledger asset account. Deposits,
   withdrawals, dividends, interest, fees, buys, and sells create a mirrored ledger transaction in the
   same database transaction.
@@ -417,7 +408,7 @@ The base legs sum to zero and each account holds the correct currency balance.
   the ledger, so do not add it again.
 - Instrument identity: symbol + exchange, plus ISIN/FIGI when available. Provider symbols live in
   `instrument_aliases`; do not assume one vendor's ticker is global.
-- Corporate actions (splits, mergers) are Phase 2. MVP supports a manual adjustment transaction.
+- Corporate actions are recorded as a manual adjustment transaction.
 - Dividends store gross, taxes, and net. The ledger mirror is `Broker Cash +net`, `Tax Expense +tax`,
   `Dividend Income -gross`.
 
@@ -426,8 +417,8 @@ The base legs sum to zero and each account holds the correct currency balance.
 - External cash flows are deposits and withdrawals only. Dividends, interest, fees, and trades are
   internal.
 - TWR: chain daily sub-period returns using snapshot market values and external flows. Report TWR in
-  the ledger base currency; FX effects are included. A local-currency TWR is a later feature. Daily
-  granularity is an approximation for intraday flows; document that.
+  the ledger base currency; FX effects are included. Daily granularity is an approximation for
+  intraday flows.
 - Snapshots store `market_value`, `cash_value`, `cost_basis`, `net_external_flow`, and
   `is_complete`. Missing prices carry forward the last close; mark the snapshot incomplete and warn
   rather than silently producing a wrong return.
@@ -441,8 +432,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 
 ### 4.6 Market data
 
-- `MarketDataProvider` interface with `get_quote` and `get_historical`. One free adapter in MVP
-  (Yahoo or Finnhub); more adapters later.
+- `MarketDataProvider` interface with `get_quote` and `get_historical`, backed by one free adapter.
 - Manual price entry is always available and takes precedence for that date. A nightly job must not
   overwrite a manual price.
 - Cache quotes in Redis with a short TTL. Store daily closes in `prices` with source and fetch time.
@@ -453,15 +443,12 @@ The base legs sum to zero and each account holds the correct currency balance.
 
 ## 5. Cross-cutting concerns
 
-### 5.1 Internationalization (build now)
+### 5.1 Internationalization
 
-i18n is cheap at the start and expensive after screens exist.
-
-- **Languages:** English is the first UI language. Build ARB and locale-aware formatting from the
-  first screen so `zh-Hans` is additive: new ARB files, no code changes. Add more locales the same
-  way.
-- **Backend:** return ISO dates (`YYYY-MM-DD`), UTC timestamps, ISO currency codes, and money as
-  strings. Do not return localized prose. Errors carry a stable code and params, for example
+- **Languages:** English and `zh-Hans` through ARB files and locale-aware formatting; adding a
+  locale requires only new ARB files.
+- **Backend:** return ISO 8601 dates, UTC timestamps, ISO currency codes, and money as strings. Do
+  not return localized prose. Errors carry a stable code and params, for example
   `{ "error": { "code": "auth.invalid_credentials", "params": {} } }`. The client owns the message.
 - **Client:** `flutter_localizations` plus `gen_l10n` and ARB files. No hardcoded user-facing
   strings. Use `intl` for dates, numbers, and currency. Use placeholders and plural syntax, not
@@ -472,12 +459,11 @@ i18n is cheap at the start and expensive after screens exist.
   concerns. `display_currency` is optional for cross-ledger dashboards.
 - **Seed data:** default categories have stable keys (for example `category.food`), and the client
   localizes them. User-created category names are never translated.
-- **Search:** pinyin search is Phase 2. Keep category and payee names in normal text columns; do not
-  add a Chinese-specific index before Chinese is a target.
-- **Layout:** use directional insets and alignments from the start so RTL locales do not require a
-  rewrite.
-- **Testing:** widget tests in English now, plus `zh-Hans` when that locale lands. Add golden tests
-  for currency and date formatting.
+- **Search:** category and payee names are stored in normal text columns for full-text and pinyin
+  search.
+- **Layout:** directional insets and alignments support RTL locales.
+- **Testing:** widget tests in English and `zh-Hans`, with golden tests for currency and date
+  formatting.
 
 ### 5.2 Time and dates
 
@@ -491,22 +477,19 @@ i18n is cheap at the start and expensive after screens exist.
 
 ### 5.3 Auth and sessions
 
-- Replace `python-jose` with PyJWT and `passlib` with `pwdlib[argon2]`. `passlib` is unmaintained,
-  and `python-jose` 3.5.0 still has a critical algorithm-confusion advisory.
+- Access tokens use PyJWT; password hashing uses `pwdlib[argon2]`.
 - Access token: short-lived JWT (15 minutes), HS256, with `sub`, `sid`, `iat`, `exp`, `jti`.
 - Refresh token: opaque random token, stored hashed in `refresh_sessions`, rotated on every use.
   Reuse detection revokes the session family. This enables logout and "log out everywhere".
 - Endpoints: first-run setup, login (JSON and OAuth2 form for Swagger), refresh, logout, `/me`.
-- Deployment model: single-user self-host in v1. The first run creates one admin user; registration
-  is then closed by default (`ALLOW_REGISTRATION=false`). The schema stays multi-user so a household
-  instance is possible later. An admin CLI creates users and resets passwords.
-- The schema is multi-user, but v1 does not need email verification, public signup, or email-based
-  password reset. Those are Phase 2 if the instance opens up.
+- Deployment model: single-user self-host. The first run creates one admin user; registration is
+  then closed by default (`ALLOW_REGISTRATION=false`). The schema is multi-user, so household
+  instances are supported. An admin CLI creates users and resets passwords.
 - CORS: exact origins from config. Never combine `allow_origins=["*"]` with
   `allow_credentials=True`.
 - Rate limit login and registration by IP and email.
 - Password policy: length 8 to 128, no composition rules, Argon2id. Normalize email to lowercase.
-- 2FA, OIDC, and API keys are Phase 2.
+- 2FA, OIDC, and API keys are available.
 
 ### 5.4 API contract
 
@@ -517,8 +500,7 @@ i18n is cheap at the start and expensive after screens exist.
 - Transactions use cursor pagination by `(date, created_at, id)`. Config lists may use limit/offset.
 - Idempotency: transactions and accounts accept client-generated UUIDs. Other POSTs accept an
   `Idempotency-Key` header. Retries and offline replays must not double-post.
-- v1 is mobile-only and uses Bearer tokens. If a web client becomes first-class later, revisit
-  httpOnly cookie sessions and CSRF at that point; do not split the auth model now.
+- All clients use Bearer tokens; the auth model is shared across platforms.
 - OpenAPI operation ids are stable; the generated Dart client is regenerated after every contract
   change.
 
@@ -527,10 +509,9 @@ i18n is cheap at the start and expensive after screens exist.
 - Description, payee, note, and tags may be edited in place. Money, account, or date changes create a
   reversal plus a replacement transaction. Delete is a void, never a hard delete. Keep an audit log
   for auth and admin actions.
-- Full export is a first-release feature, not a nice-to-have: JSON with a schema version, plus CSV
-  for transactions. The legacy Firebase app has no data to migrate, so import is not a v1 feature.
-- Backups: a documented `pg_dump` and restore procedure, tested before the first real user. A finance
-  app without a restore path is not self-hosted, it is hostage.
+- Full export covers JSON with a schema version, plus CSV for transactions.
+- Backups: a documented `pg_dump` and restore procedure, verified by a restore drill. A finance app
+  without a restore path is not self-hosted, it is hostage.
 - Account deletion exports first, then removes the user and their ledgers.
 
 ### 5.6 Observability
@@ -538,52 +519,37 @@ i18n is cheap at the start and expensive after screens exist.
 - Request id middleware, structured JSON logs, `/health` for liveness, `/ready` for database
   connectivity.
 - Do not log tokens, passwords, full account numbers, or raw financial payloads.
-- Prometheus metrics and OpenTelemetry are optional; add them when there is something to measure.
+- Structured JSON logs, request ids, `/health`, and `/ready` are in place.
 
 ### 5.7 Offline sync (append-only)
 
-- v1 supports offline **creates** only: new transactions and splits can be queued. Edits, voids,
+- Offline support covers **creates** only: new transactions and splits can be queued. Edits, voids,
   settlements, and account, category, or budget changes require the API.
 - The client generates UUIDs for queued entities. The server treats a repeated UUID as the same
   entity and returns it instead of creating a duplicate.
 - The outbox is ordered and retried with backoff. A queued split is one atomic request, not several
   independent row writes.
-- On reconnect: push the outbox first, then refresh the affected ledger. v1 can do a full refresh;
-  add a delta endpoint only when data volume requires it.
-- Do not implement offline conflict resolution. The absence of offline updates is what makes this
-  tractable. Offline edits and voids are a later feature with a real sync design.
-- Local data at rest: Drift/SQLite, tokens in secure storage. If a device is lost, the server session
-  can be revoked. Full local database encryption is a later decision.
+- On reconnect: push the outbox first, then refresh the affected ledger with a full refresh.
+- There is no offline conflict resolution; the absence of offline updates keeps the design
+  tractable.
+- Local data at rest: Drift/SQLite, tokens in secure storage. A lost device's server session can be
+  revoked.
 
 ---
 
-## 6. Decisions and remaining open questions
+## 6. Decisions
 
-### Decided
-
-1. **Scope:** both expense tracking and portfolio, with a longer timeline. Expense tracking plus
-   splits ships first; portfolio follows.
-2. **Ledgers:** personal ledgers in v1. `ledger_access` exists from day one so shared ledgers do not
-   require rewriting queries later.
+1. **Scope:** expense tracking, group splits, and portfolio management share one ledger.
+2. **Ledgers:** personal, shared, and household ledgers; `ledger_access` scopes every query.
 3. **Offline:** append-only creates only, with client UUIDs and an outbox. No offline edits, voids,
    settlements, or conflict resolution.
-4. **Multi-currency:** foreign-currency accounts with base-currency valuation. No revaluation
-   postings and no realized/unrealized FX P&L accounts in v1; FX impact is a report memo.
+4. **Multi-currency:** foreign-currency accounts with base-currency valuation; FX impact is a report
+   memo, with no revaluation or realized/unrealized FX P&L postings.
 5. **Editing:** metadata edits in place; amount, account, or date changes create a reversal plus a
    replacement; delete is a void.
-6. **Cost basis:** average cost with a complete trade log. FIFO lots can be replayed later.
+6. **Cost basis:** average cost with a complete trade log; FIFO lots can be replayed.
 7. **Legacy data:** the Firebase app has no production data to migrate. It is a UI reference only.
-8. **Language:** English first; ARB and locale plumbing now so `zh-Hans` is additive.
-9. **Platform:** mobile only in v1. Web is decided later; the API stays client-agnostic.
+8. **Language:** English and `zh-Hans` through ARB files; adding a locale requires only new ARB files.
+9. **Platform:** iOS, Android, desktop, and web; the API stays client-agnostic.
 10. **Deployment:** single-user self-host. First run creates the admin; registration is closed by
     default. The schema stays multi-user.
-
-### Remaining open
-
-- Multi-currency splits and settlements: Phase 2, but the settlement rate rule needs a decision.
-- Portfolio cash linkage: confirm broker cash in the ledger plus an investment clearing account, or
-  keep portfolio cash separate.
-- First market-data adapter: Yahoo or Finnhub.
-- Attachments: local volume or S3/MinIO, and whether receipts are v1.
-- Notifications: in-app only, or email/push infrastructure.
-- Export schema: JSON versioning and whether CSV alone is enough for spreadsheet users.

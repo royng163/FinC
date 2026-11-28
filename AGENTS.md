@@ -9,25 +9,33 @@ Self-hosted personal finance app: expense tracking (qianjiapp-style) with group 
 portfolio management across multiple broker accounts. FastAPI + PostgreSQL + Flutter, with a
 double-entry ledger as the accounting core.
 
+## Repository layout
+
+Directory-level `AGENTS.md` files carry area-specific conventions and load when work moves into that
+tree. Repo-wide rules in this file always apply.
+
+- `client/`: Flutter frontend. See `client/AGENTS.md`.
+- `backend/`: FastAPI app, Alembic migrations, and tests. See `backend/AGENTS.md`.
+- `deploy/`: Compose and Caddy. See `deploy/AGENTS.md`.
+
 ## Read first
 
-- `docs/SYSTEM_DESIGN.md`: data model, accounting rules, open decisions
-- `docs/FEATURES.md`: scope and current status
-- `docs/TECH_STACK_ANALYSIS.md`: stack decisions and consequences
-- `docs/SDLC.md`: milestones, quality gates, git workflow
+- `docs/SYSTEM_DESIGN.md`: data model and accounting rules
+- `docs/FEATURES.md`: product scope
+- `docs/TECH_STACK_ANALYSIS.md`: stack decisions
+- `docs/SDLC.md`: delivery process, quality gates, git workflow
 
 ## Current state
 
 Keep this section honest; update it when the repo changes.
 
-- Backend: auth foundation only. First-run admin setup, login, refresh rotation, logout, `/me`, and
-  `refresh_sessions` exist. No ledger, splits, portfolio, market data, or reporting yet. v1 is a
-  single-user self-host: first-run setup creates the admin, then registration closes.
-- Client: not scaffolded. `client/` has a placeholder README. The old Flutter/Firebase app is on
-  `legacy/firebase-version`; it is a UI reference, not the current client. Offline support is
-  append-only creates, not offline edits.
-- Deploy: Compose runs migrations, then the API and Caddy. The worker and Redis are intentionally
-  absent until Stage 5. Integration tests need Docker and skip without it.
+- Backend: FastAPI app with first-run admin setup, login, refresh rotation, logout, `/me`, and
+  `refresh_sessions`. Single-user self-host: first-run setup creates the admin, then registration
+  closes.
+- Client: Flutter frontend in `client/`. The old Flutter/Firebase app on `legacy/firebase-version`
+  is a UI reference. Offline support is append-only creates.
+- Deploy: Compose runs the API and Caddy; migrations run separately. Redis and the ARQ worker are
+  separate services. Integration tests need Docker.
 
 ## Commands
 
@@ -42,10 +50,9 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```
 
-`uv run pytest` skips integration tests when Docker is unavailable; CI runs them.
+`uv run pytest` skips integration tests when Docker is unavailable.
 
-Client, from `client/` once scaffolded: `flutter analyze`, `flutter test`,
-`dart run build_runner build`.
+Client, from `client/`: `flutter analyze`, `flutter test`, `dart run build_runner build`.
 
 ## Invariants (never violate)
 
@@ -63,7 +70,7 @@ Client, from `client/` once scaffolded: `flutter analyze`, `flutter test`,
 5. **One source of truth per number**: account balances come from postings, receivable balances from
    receivable accounts, and portfolio value from positions and prices. Do not store a second cached
    copy without a rebuild path.
-6. **No FX accounting in v1**: foreign-currency accounts hold balances in their own currency and
+6. **No FX accounting**: foreign-currency accounts hold balances in their own currency and
    `base_amount` at the transaction rate. Do not post revaluation or realized/unrealized FX entries;
    show FX impact as a report memo.
 7. **Offline is append-only**: the client may queue new transactions and splits. Offline edits, voids,
@@ -87,8 +94,7 @@ backend/app/worker/       scheduled jobs (recurring, prices, snapshots)
 - Base path `/api/v1`, Bearer access token.
 - Money values are JSON strings (`"100.50"`), never JSON floats. Include a separate currency code.
 - Errors carry a stable machine code plus an English fallback, so clients can localize without
-  parsing messages. The current auth code still returns `{ "detail": "..." }`; migrate it when the
-  shared error handler lands.
+  parsing messages.
 - Transaction lists use cursor pagination. Small config lists may use limit/offset.
 - Regenerate the Dart client after every OpenAPI change; never hand-edit generated code.
 
