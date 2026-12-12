@@ -1,396 +1,314 @@
-# FinC — System Design (Merged Final)
+# FinC System Design
 
-## Context
+Self-hosted personal finance app with two domains: expense tracking (accounts, categories,
+income/expense/transfers, budgets, recurring transactions, multi-currency, group splits) and
+portfolio management (multiple brokers, trades, holdings, cost basis, performance, rebalancing).
 
-Self-hosted personal finance app, built from scratch to demonstrate industry-standard engineering. Two domains:
-
-1. **Expense tracking** modeled on Qianji (accounts/wallets, categories, income/expense/transfer transactions, budgets, recurring, multi-currency). Plus a key extension: **group bill splitting** — when I pay a full dinner bill for a group, only my share counts as an expense; the rest is tracked as money owed back to me (a receivable) and must NOT distort income/expense or net worth.
-2. **Portfolio management** — broker account management, investment transaction recording, performance computation (time-weighted and money-weighted returns), and rebalancing suggestions against target asset-class allocations.
-
-Stack: **FastAPI (Python) + PostgreSQL + Flutter + multi-user JWT + pluggable free market-data adapter** (see `TECH_STACK_ANALYSIS.md`). Mobile-first, API-first so web/desktop follow from the same backend and largely the same Flutter codebase. Docker self-hostable.
-
-**Central decision**: use a **double-entry ledger** as the accounting core, presented behind a simple single-entry-feeling UX (the GnuCash/Beancount/Ledger approach). It is industry-standard, auditable, and makes transfers, reimbursements, and the group-split requirement balance by construction rather than via special cases.
+Goals: correct accounting, auditable data, self-hosting, API-first, more than one language.
+Non-goals: bank/broker sync, tax filing, offline edits or voids, plugins. Decisions are in section 6.
 
 ---
 
-## High-level architecture
+## 1. Architecture
 
-**Modular monolith** (FastAPI), bounded contexts as Python packages, expandable to separate services later. Layered per module: `router (HTTP) -> service (domain logic) -> repository (SQLAlchemy) -> models`.
+Modular monolith: bounded contexts are Python packages layered as `router (HTTP) -> service (domain
+logic) -> SQLAlchemy models/session`. There is no repository abstraction.
 
-```
-[ Flutter app: iOS/Android now, web/desktop later ]
-            | HTTPS (REST + OpenAPI)
-       [ Reverse proxy: Caddy/Traefik (TLS) ]
-            |
-   [ FastAPI app (Uvicorn/Gunicorn) ]
-     modules: auth, ledger, splits, portfolio, marketdata, reporting
-            |                         |
-     [ PostgreSQL ]            [ Redis ] -- [ Worker (ARQ) ]
-                                              recurring txns,
-                                              quote fetch, perf snapshots
-```
+![FinC system architecture](diagrams/finc-architecture.png)
 
-### Backend tech
-- **FastAPI** + **Pydantic v2** + **SQLAlchemy 2.0 async** + **Alembic** migrations.
-- **PostgreSQL**. All monetary values `NUMERIC` mapped to Python `Decimal` — never float.
-- **Redis** + **ARQ** for scheduled/background jobs.
-- **Auth**: OAuth2 password flow, JWT access + refresh, `argon2` hashing (passlib). OIDC pluggable later.
-- **Math**: `numpy`/`scipy` for XIRR (money-weighted) and rebalancing; Decimal logic for TWR sub-period chaining.
-- **OpenAPI** auto-generated -> Dart client generated for Flutter (contract-first).
-- **Testing**: pytest + pytest-asyncio, factory fixtures, `testcontainers` for real Postgres.
-- Tooling: `ruff`, `mypy`, `pre-commit`.
-
-### Client tech (Flutter)
-- **Riverpod** (state), **go_router** (nav), **dio** + **openapi-generator** Dart client, **drift** (SQLite) offline cache, **freezed** models.
-- Single codebase: iOS/Android now; `flutter build web` + desktop later, no API changes.
-
-### Infra / self-host
-- **Docker Compose**: `api`, `worker`, `db` (postgres), `redis`, `proxy` (Caddy auto-TLS), optional `web` (built Flutter web). One `docker compose up`.
-- **GitHub Actions** CI: lint, type-check, test (testcontainers), build images.
-- Observability: `structlog` JSON logs, `/health` + `/metrics` (Prometheus), OpenTelemetry optional.
-- Config via env (`pydantic-settings`), secrets out of repo.
+FastAPI owns all six contexts and is the only writer to PostgreSQL. Redis caches quotes, brokers SAQ
+jobs, and holds rate-limit counters; the SAQ worker materializes recurring transactions, fetches
+prices, and writes snapshots. Caddy terminates TLS. Stack decisions: `TECH_STACK_ANALYSIS.md`.
 
 ---
 
-## Data model
+## 2. Tenancy and ledger scope
 
-### Multi-tenancy
+A user can own or access several ledgers (personal, business, household, shared).
 
-Every domain row carries `user_id`. All repository queries filtered by authenticated user.
-
-**Shared ledgers** (v1: per-user, v2: shared):
-```sql
-ledger(id, user_id, name, base_currency, created_at, archived)
--- v2: add ledger_access table for shared ledgers
-ledger_access(id, ledger_id, user_id, role ENUM(owner, editor, viewer), created_at)
-```
-
-Multiple ledgers per user: "Personal", "Business", "Household" — each with its own chart of accounts, transactions, and balances.
-
-### Ledger core (double-entry)
-
-Categories are not separate from accounts — they are income/expense accounts. UX hides this; engine relies on it.
-
-```
-users(id, email, password_hash, display_name, base_currency, created_at)
-
-account(
-  id, ledger_id, user_id, name,
-  type ENUM(asset, liability, income, expense, equity),
-  subtype ENUM(cash, bank, credit_card, receivable, payable, category, broker_cash, ...),
-  currency, icon, color, archived, parent_id,  -- parent_id => category tree
-  sort_order, created_at, updated_at
-)
-
-transaction(
-  id, ledger_id, user_id, date, description, payee, note,
-  kind ENUM(standard, transfer, split, investment_link),  -- UX hint only
-  created_at
-)
-
-posting(                       -- double-entry lines
-  id, transaction_id, account_id,
-  amount NUMERIC,              -- signed
-  currency,
-  created_at
-)
--- INVARIANT: per transaction, sum(amount) == 0 within each currency
--- (cross-currency via an FX clearing posting). Enforced in service layer + DB check.
-
-tag(id, ledger_id, user_id, name, color)
-transaction_tag(transaction_id, tag_id)
-
-budget(id, ledger_id, user_id, account_id /*expense category*/, period ENUM(monthly, yearly), amount NUMERIC, currency, start_date, created_at)
-
-recurring_rule(id, ledger_id, user_id, template_json JSONB, rrule TEXT, next_run DATE, active BOOLEAN, created_at)
-
-fx_rate(id, date, base_ccy, quote_ccy, rate NUMERIC, source, created_at)
-```
-
-**Account balance** = sum of its postings (optional periodic snapshot for speed). **Net worth** = sum(asset balances) - sum(liability balances).
-
-### Group split feature (the differentiator)
-
-Pure double-entry. No special table needed beyond a `receivable` account + split metadata.
-
-Example: I pay **$300** dinner; my share **$100**, friends owe **$200**.
-
-```
-transaction "Dinner with friends" (kind=split)
-  posting: Bank (asset, cash)          -300   -- real cash out
-  posting: Food (expense, category)    +100   -- only MY share hits expenses
-  posting: Receivable: Friends (asset) +200   -- owed back, NOT income/expense
--- sums to 0
-```
-
-Effect: cash -300, expense +100, net worth unchanged by the $200 (cash -200 offset by receivable +200). Friend repays $80:
-
-```
-transaction "Alice repays" (kind=standard)
-  posting: Bank (asset)        +80
-  posting: Receivable: Friends -80   -- settles debt; NOT income
-```
-
-A thin **split helper** stores per-participant breakdown for UX:
-
-```
-split_detail(
-  id, transaction_id,
-  participant_name, participant_id,
-  share_type ENUM(equal, custom, percentage),
-  share_amount NUMERIC,
-  share_percentage NUMERIC,
-  settled_amount NUMERIC DEFAULT 0,
-  is_settled BOOLEAN DEFAULT FALSE,
-  settled_at TIMESTAMP,
-  created_at
-)
-```
-
-Generalizes to "someone else paid, I owe my share" (payable/liability) and equal/percentage/itemized splits.
-
-### Portfolio context
-
-Separate bounded context, linked to the ledger for cash movements so net worth stays unified.
-
-```
-broker_account(id, ledger_id, user_id, name, broker, currency, ledger_cash_account_id, created_at, updated_at)
-
-instrument(id, symbol, name,
-           asset_class ENUM(equity,etf,bond,crypto,cash,reit,commodity,other),
-           currency, exchange, isin, created_at)
-
-investment_transaction(
-  id, broker_account_id, user_id, instrument_id,
-  type ENUM(buy, sell, dividend, interest, fee, deposit, withdrawal, split_adj, transfer),
-  trade_date, settle_date, quantity NUMERIC, price NUMERIC, fees NUMERIC,
-  amount NUMERIC, currency, note, created_at
-)
-
-price(id, instrument_id, date, close NUMERIC, source, UNIQUE(instrument_id, date))
-
-target_allocation(id, user_id, asset_class, target_pct NUMERIC, created_at, updated_at)
-
-performance_snapshot(id, user_id, broker_account_id NULL, date,
-                     market_value NUMERIC, cost_basis NUMERIC, net_cashflow NUMERIC,
-                     created_at)  -- daily, for TWR
-```
-
-- **Holdings/positions** derived from `investment_transaction` (quantity, cost basis). Cost-basis method configurable (average cost default; FIFO lots later).
-- **Cash linkage**: deposits/withdrawals/dividends mirror into ledger postings on `broker_cash` account, keeping one net-worth number across both domains (loose coupling on write).
-
-**Portfolio spans multiple broker accounts.** The same instrument (e.g., AAPL) can be held in different brokers. Portfolio-level aggregations query across all broker_accounts:
-
-```sql
--- Total AAPL across all brokers
-SELECT instrument_id, SUM(quantity) as total_quantity, SUM(cost_basis) as total_cost
-FROM holdings_view
-WHERE user_id = ? AND instrument_id = ?
-GROUP BY instrument_id;
-
--- Portfolio allocation across all brokers
-SELECT i.asset_class, SUM(h.market_value) as class_value
-FROM holdings_view h
-JOIN instrument i ON h.instrument_id = i.id
-WHERE h.user_id = ?
-GROUP BY i.asset_class;
-
--- Performance across entire portfolio (not per-broker)
-SELECT * FROM performance_snapshot
-WHERE user_id = ? AND broker_account_id IS NULL;  -- aggregated snapshots
-```
-
-The `performance_snapshot` table stores both per-broker and aggregate snapshots (`broker_account_id NULL` = aggregate). Daily worker computes aggregate after processing each broker.
+- `ledger_access` holds one `owner` row per ledger plus one row per member with a role.
+- Every financial row carries `ledger_id`; `user_id` means "created by", not the isolation boundary.
+- Every request resolves the active ledger and verifies membership.
+- Resources are nested under `/api/v1/ledgers/{ledger_id}`; the client sends the id explicitly,
+  never a token claim that can go stale.
 
 ---
 
-## Key feature designs
+## 3. Accounting model
 
-### Expense tracking (Qianji parity)
+### 3.1 Sign convention
 
-- Accounts/wallets, hierarchical income+expense categories, transfers (two postings, no P&L), multi-currency via `fx_rate`.
-- Budgets per category/period with spent-vs-limit reporting.
-- Recurring transactions via `recurring_rule` + `rrule`; worker materializes due ones daily.
-- Reporting: spend by category/time, income vs expense, cashflow, net-worth trend — SQL aggregates over postings.
+Postings store **debit-positive** signed amounts. Pick this once and never flip signs in the UI.
 
-### Recurring transactions
+| Account type | Increase | Decrease | Normal balance |
+| ------------ | -------- | -------- | -------------- |
+| asset        | +        | -        | positive       |
+| expense      | +        | -        | positive       |
+| liability    | -        | +        | negative       |
+| equity       | -        | +        | negative       |
+| income       | -        | +        | negative       |
 
-```
-recurring_rule(
-  id, ledger_id, user_id,
-  template_postings JSONB,  -- the posting template
-  rrule TEXT,               -- iCalendar RRULE (FREQ=WEEKLY;BYDAY=MO,WE,FR)
-  next_run DATE,
-  active BOOLEAN
-)
-```
+- Net worth = `sum(asset balances) + sum(liability balances)`; liabilities are already negative.
+- Income reports = `-sum(income balances)`.
+- A $10 expense is `Bank -10`, `Food +10`; a $1,000 salary is `Bank +1000`, `Salary -1000`; a $100
+  transfer is `Bank -100`, `Cash +100` with no income or expense posting.
 
-Worker runs daily, finds rules where `next_run <= today`, creates real `transaction` + `posting` records from template, advances `next_run` by RRULE. Supports: daily, weekly, monthly, yearly, custom patterns.
+### 3.2 Money, currency, and rounding
 
-### Multi-currency
+- Amounts `NUMERIC(20,6)`, quantities `NUMERIC(28,10)`, FX rates `NUMERIC(20,10)`; `Decimal` in
+  Python.
+- API money is a JSON string with a separate currency code. JSON floats lose precision.
+- Every posting stores `amount` in its currency, `base_amount` at the transaction date, and the
+  `fx_rate` used; reports never re-convert with today's rate.
+- Round only at boundaries, half-up, in minor units. Split remainders use largest remainder and sum
+  to the total exactly. Minor units come from a currency table (JPY, KWD, crypto).
 
-```
-fx_rate(id, date, base_ccy, quote_ccy, rate NUMERIC, source)
-```
+### 3.3 Schema
 
-- Cross-currency transaction example: I pay $100 USD for a meal in EUR (85 EUR)
-  ```
-  posting: Bank USD (asset)     -100
-  posting: Food EUR (expense)    +85
-  posting: FX Gain/Loss (equity) +15  -- currency difference
-  -- sums to 0 across currencies
-  ```
-- FX rates stored in database, fetched from free API or manual entry
-- Currency gain/loss tracked automatically in equity account
+Table names are plural snake_case. Column-level definitions for every table are in
+[`DATA_MODEL.md`](DATA_MODEL.md); the invariants in 3.4 are the rules those tables must satisfy.
 
-### Group split UX flow
+### 3.4 Invariants
 
-**Recording a split expense:**
-1. User taps "Add Transaction" and enters total amount ($300)
-2. User toggles "Split Bill" switch
-3. User selects or creates a Split Group (e.g., "Office Lunch Crew")
-4. App auto-populates participants from the group
-5. User chooses split type: Equal / Custom / Percentage
-6. For Equal: $300 / 3 = $100 each (user's share shown prominently)
-7. For Custom: user assigns specific amounts ($150, $75, $75)
-8. For Percentage: user assigns percentages (50%, 25%, 25%)
-9. User can add/remove participants, set zero-share (treating someone)
-10. Save: creates transaction + postings (Bank -300, Food +100, Receivable +200)
-
-**Settling a receivable:**
-1. On Dashboard, user sees "Receivables: Alice owes $75, Bob owes $75"
-2. User taps on Alice's name
-3. Options:
-   a. "Mark as settled" -- Alice paid you cash, just mark it done (creates posting: Receivable -75)
-   b. "Record transfer" -- Create a transfer transaction AND mark as settled
-4. After settling: Alice's receivable = $0, net worth unchanged
-
-**Calculation:**
-- Reports, charts, and dashboard all use postings (not a derived `effectiveAmount`)
-- Receivable balance per person = sum of unsettled shares across all transactions
-- Budget tracking uses actual expense postings (so splitting doesn't inflate budget usage)
-
-### Portfolio performance
-
-- **TWR (time-weighted)**: chain daily sub-period returns from snapshots, neutralizing cashflow timing. "How did the investments perform."
-- **MWR / XIRR (money-weighted)**: dated cashflows -> solve IRR with `scipy.optimize` (Newton + bisection fallback). "What return did I actually earn given my contribution timing."
-- Per broker-account and aggregate; realized/unrealized P&L; current value via latest `price`.
-- Daily snapshot job records market value + cost basis + net cashflow.
-
-### Rebalancing
-
-- Input: `target_allocation` per asset class. Compute current value per class -> current % -> drift vs target.
-- Output: suggested buy/sell amounts to reach targets, honoring available cash + optional drift threshold / min-trade size. Pure function over holdings+prices+targets (`numpy`); suggests, does not auto-execute.
-
-### Market data (pluggable)
-
-- `MarketDataProvider` interface (`get_quote`, `get_historical`). Adapters: yfinance, Finnhub, Alpha Vantage (free tiers) — Strategy pattern, config-selected.
-- Redis-cached quotes; daily-close fetch job writes `price`. **Manual price entry always available** as fallback.
+1. `sum(base_amount) = 0` for every transaction.
+2. A transaction entirely in one currency also has `sum(amount) = 0`. Transactions that span
+   currencies are balanced in `base_amount`; they do not require per-currency clearing.
+3. For asset, liability, and equity accounts, posting currency equals account currency. Income and
+   expense categories are currency-agnostic.
+4. Postings are immutable. Description, payee, note, and tags may be edited in place. Changing an
+   amount, account, or date creates a reversal plus a replacement transaction. Removing a
+   transaction is a void (`voided_at`), never a hard delete.
+5. Every balance change goes through the ledger service, including portfolio cash movements.
+6. One receivable account per contact and currency; one budget per category, period, and start date;
+   one generated occurrence per recurring rule and scheduled date; one price per instrument, date,
+   and source.
 
 ---
 
-## Navigation structure
+## 4. Key mechanics
+
+### 4.1 Group splits
+
+Example: a $300 dinner, your share $100, Alice owes $200.
 
 ```
-Shell (Bottom Navigation):
-  1. Dashboard (net worth, recent transactions, receivables summary)
-  2. Transactions (expense/income list with filters)
-  3. Portfolio (holdings, performance, allocation charts)
-  4. Profile/Settings
-
-Routes:
-  /dashboard
-  /dashboard/receivables
-  /transactions
-  /transactions/add
-  /transactions/add/split
-  /transactions/:id
-  /transactions/:id/edit
-  /transactions/:id/settle
-  /portfolio
-  /portfolio/:id
-  /portfolio/:id/rebalance
-  /portfolio/:id/performance
-  /brokers
-  /brokers/add
-  /brokers/:id
-  /brokers/:id/holdings/add
-  /brokers/:id/trades/add
-  /split-groups
-  /split-groups/add
-  /split-groups/:id/edit
-  /categories
-  /tags
-  /budgets
-  /budgets/add
-  /ledgers (switch/manage ledgers)
-  /ledgers/add
-  /settings
-  /auth/signin
-  /auth/register
+ledger_transaction "Dinner with friends" (kind=split)
+  Bank                     -300
+  Food                     +100   -- only your share is an expense
+  Receivable: Alice        +200   -- asset, not income
 ```
+
+Alice repays $80:
+
+```
+ledger_transaction "Alice repays"
+  Bank                     +80
+  Receivable: Alice        -80
+```
+
+If Alice never pays and you write it off:
+
+```
+ledger_transaction "Write off Alice"
+  Bad Debt Expense         +20
+  Receivable: Alice        -20
+```
+
+Rules:
+
+- "Mark settled" creates a balanced transaction; a single posting is invalid.
+- `split_details` holds the allocation and `split_settlements` links payments. The receivable balance
+  is the source of truth; there is no `settled_amount` cache.
+- Remainders use largest remainder: $100 in three is 33.34, 33.33, 33.33, assigned deterministically.
+- Splits are recorded in the ledger base currency; multi-currency settlements carry an FX memo.
+- "Someone else paid" uses a payable account, the same mechanism with the signs reversed.
+
+### 4.2 Multi-currency
+
+Foreign-currency accounts use base-currency valuation. FX impact is a report memo; there are no
+revaluation or realized/unrealized FX gain/loss postings.
+
+- Asset and liability accounts have a currency and hold balances in it.
+- A transaction balances in base value (`sum(base_amount) = 0`); one entirely in a single currency
+  also balances in that currency.
+- A cross-currency transfer uses no FX clearing account. Converting 100 USD to 85 EUR at 1.176:
+
+```
+Bank USD   -100 USD   base -100
+Bank EUR    +85 EUR   base +100
+```
+
+The base legs sum to zero and each account holds the correct currency balance.
+
+- Do **not** post `Bank USD -100`, `Food EUR +85`, `FX Gain +15`; it mixes units and invents a gain.
+- Foreign balances are valued at the current rate for net worth. The gap against historical
+  `base_amount` is an FX memo, not a posting: ledger balances are historical, dashboard net worth is
+  current.
+- FX lookup: manual rate, then the provider, then the nearest prior date. Store the rate on the
+  posting, flag stale rates, and carry weekend rates forward.
+
+### 4.3 Recurring transactions
+
+- `rrule` plus `dtstart` and an IANA timezone. Use `python-dateutil.rrule`.
+- The worker runs hourly, computes due dates in the user's timezone, and creates normal transactions
+  with `recurring_rule_id` and `scheduled_date`.
+- The unique constraint on `(recurring_rule_id, scheduled_date)` makes retries idempotent.
+- `catch_up` decides whether missed occurrences are all created or only the latest. Cap catch-up per
+  run to avoid a burst after downtime.
+- Editing a rule affects future occurrences only. Generated transactions are ordinary transactions;
+  editing or voiding one does not change the rule.
+
+### 4.4 Portfolio
+
+- Holdings are derived from `investment_transactions`: sum quantity by instrument across all broker
+  accounts in the ledger. The same instrument can be held at multiple brokers.
+- Cost basis: average cost for display and P&L. Every trade, fee, tax, split, and broker transfer is
+  recorded so FIFO lots can be replayed. Manual edits cannot erase the trade history. Cost basis is
+  kept in the instrument currency; reports convert to the ledger base and label the rate used.
+- Cash linkage: `broker_accounts.ledger_cash_account_id` points to a ledger asset account. Deposits,
+  withdrawals, dividends, interest, fees, buys, and sells create a mirrored ledger transaction in the
+  same database transaction.
+- Buys and sells use an `investment_clearing` equity account so the ledger cash stays correct without
+  double-counting securities. The clearing account is excluded from net worth.
+- Net worth = ledger asset/liability balances + securities market value. Broker cash is already in
+  the ledger, so do not add it again.
+- Instrument identity: symbol + exchange, plus ISIN/FIGI when available. Provider symbols live in
+  `instrument_aliases`; do not assume one vendor's ticker is global.
+- Corporate actions are recorded as a manual adjustment transaction.
+- Dividends store gross, taxes, and net. The ledger mirror is `Broker Cash +net`, `Tax Expense +tax`,
+  `Dividend Income -gross`.
+
+### 4.5 Performance and rebalancing
+
+- External cash flows are deposits and withdrawals only. Dividends, interest, fees, and trades are
+  internal.
+- TWR: chain daily sub-period returns using snapshot market values and external flows. Report TWR in
+  the ledger base currency; FX effects are included. Daily granularity is an approximation for
+  intraday flows.
+- Snapshots store `market_value`, `cash_value`, `cost_basis`, `net_external_flow`, and
+  `is_complete`. Missing prices carry forward the last close; mark the snapshot incomplete and warn
+  rather than silently producing a wrong return.
+- XIRR: dated external cash flows plus final value, ACT/365, solved with a bracketed root finder.
+  Handle no-solution and multiple-root cases; test against known answers.
+- Aggregate snapshots (`scope='portfolio'`) are computed after broker snapshots. Use partial unique
+  indexes because PostgreSQL treats NULLs as distinct in a normal unique constraint.
+- Rebalancing: target allocation per ledger and asset class, current value across brokers, drift,
+  suggested buy/sell amounts. Honor a cash buffer, drift threshold, and minimum trade size. The
+  engine suggests; it never executes trades.
+
+### 4.6 Market data
+
+- `MarketDataProvider` interface with `get_quote` and `get_historical`, backed by one free adapter.
+- Manual price entry is always available and takes precedence for that date. A nightly job must not
+  overwrite a manual price.
+- Cache quotes in Redis with a short TTL. Store daily closes in `prices` with source and fetch time.
+- Respect provider terms and rate limits. Free tiers are not guaranteed; the app must work with
+  manual prices and stale data.
 
 ---
 
-## Project structure
+## 5. Cross-cutting concerns
 
-```
-backend/
-  app/
-    core/        config, security (jwt/argon2), db session, deps
-    auth/        router, service, models, schemas
-    ledger/      accounts, transactions, postings, budgets, recurring, fx
-    splits/      split helper + split_detail
-    portfolio/   brokers, instruments, investment txns, holdings, performance, rebalance
-    marketdata/  provider interface + adapters + cache
-    reporting/   aggregate report endpoints
-    worker/      arq tasks
-    main.py
-  alembic/
-  tests/
-  pyproject.toml  Dockerfile
-client/          Flutter app (lib/features/{auth,ledger,splits,portfolio,...})
-deploy/          docker-compose.yml, Caddyfile, .env.example
-.github/workflows/ci.yml
-docs/            SYSTEM_DESIGN.md, TECH_STACK_ANALYSIS.md
-```
+### 5.1 Internationalization
+
+- English and `zh-Hans` through ARB files; adding a locale requires only new ARB files.
+- The API returns ISO 8601 dates, UTC timestamps, ISO currency codes, and money as strings, never
+  localized prose. Errors carry a stable code and params, for example
+  `{ "error": { "code": "auth.invalid_credentials", "params": {} } }`; the client owns the message.
+- The client uses `flutter_localizations`, `gen_l10n`, and `intl`, with no hardcoded strings and no
+  string concatenation. Currency symbols, grouping, separators, and date order come from the locale,
+  and amount input accepts the locale's decimal separator.
+- `user_settings.locale`, `user_settings.timezone`, and `ledger.base_currency` are separate concerns;
+  `display_currency` is optional for cross-ledger dashboards.
+- Default categories carry stable keys (`category.food`) that the client localizes; user-created
+  names are never translated.
+- Category and payee names stay in plain text columns for full-text and pinyin search. Insets and
+  alignments support RTL. Widget tests run in both locales with golden formatting tests.
+
+### 5.2 Time and dates
+
+- `user_settings.timezone` is an IANA zone. Set it at registration from the device, default `UTC`.
+- `ledger_transactions.date` is a `DATE` in the user's local calendar. It is not a timestamp and must
+  not shift when the server timezone changes.
+- `created_at` and `updated_at` are `timestamptz` in UTC.
+- Recurring rules and budget periods are evaluated in the user's timezone. Daily jobs run hourly or
+  at a fixed UTC time and compute "today" per user.
+- Price dates use the exchange's local trading date; store `fetched_at` for audit.
+
+### 5.3 Auth and sessions
+
+The client authenticates once, then sends a short-lived access token with every request. It refreshes
+when a request returns 401 or before the 15-minute access token expires. Refresh tokens rotate on
+each use, so a stolen token dies after one refresh, and reuse of a rotated token revokes the session
+family.
+
+![Authentication and session lifecycle](diagrams/auth-flow.png)
+
+- Access token: HS256 JWT (15 minutes) with `sub`, `sid`, `iat`, `exp`, `jti`. Passwords hash with
+  `pwdlib[argon2]` (Argon2id, length 8 to 128, no composition rules); emails are lowercased.
+- Refresh token: opaque random value stored hashed in `refresh_sessions`, rotated on every use, with
+  reuse detection. Logout and "log out everywhere" revoke the family, which also kills live access
+  tokens because each request checks its `sid`.
+- Endpoints: first-run setup, login (JSON and OAuth2 form for Swagger), refresh, logout,
+  logout-all, `/me`.
+- Single-user self-host: the first run creates the only admin and closes registration
+  (`ALLOW_REGISTRATION=false`). The schema stays multi-user, so household instances work, and an
+  admin CLI creates users and resets passwords.
+- Login and registration are rate limited by IP and email. CORS uses exact origins from config,
+  never `allow_origins=["*"]` with `allow_credentials=True`.
+- 2FA, OIDC, and API keys are available.
+
+### 5.4 API contract
+
+- Plain resources, no global `{data, meta}` envelope. A list response is
+  `{ "items": [...], "next_cursor": "..." }`.
+- Money and quantities are strings; currency is a separate field.
+- Errors use a stable code and params. Validation errors are normalized to the same shape.
+- Transactions use cursor pagination by `(date, created_at, id)`. Config lists may use limit/offset.
+- Idempotency: transactions and accounts accept client-generated UUIDs. Other POSTs accept an
+  `Idempotency-Key` header. Retries and offline replays must not double-post.
+- All clients use Bearer tokens; the auth model is shared across platforms.
+- OpenAPI operation ids are stable; the generated Dart client is regenerated after every contract
+  change.
+
+### 5.5 Audit, deletion, export, and backup
+
+- Description, payee, note, and tags may be edited in place. Money, account, or date changes create a
+  reversal plus a replacement transaction. Delete is a void, never a hard delete. Keep an audit log
+  for auth and admin actions.
+- Full export covers JSON with a schema version, plus CSV for transactions.
+- Backups: a documented `pg_dump` and restore procedure, verified by a restore drill. A finance app
+  without a restore path is not self-hosted, it is hostage.
+- Account deletion exports first, then removes the user and their ledgers.
+
+### 5.6 Observability
+
+- Request id middleware, structured JSON logs, `/health` for liveness, `/ready` for database
+  connectivity. Tokens, passwords, account numbers, and raw financial payloads never reach the logs.
+
+### 5.7 Offline sync (append-only)
+
+- Offline covers **creates** only: queued transactions and splits. Edits, voids, settlements, and
+  config changes require the API.
+- The client generates UUIDs; the server treats a repeated UUID as the same entity, so retries never
+  duplicate. The outbox is ordered and retried with backoff, and a queued split is one atomic
+  request.
+- On reconnect the client pushes the outbox, then refreshes the ledger. There is no offline conflict
+  resolution.
+- Local data lives in Drift/SQLite with tokens in secure storage; a lost device's session can be
+  revoked server-side.
 
 ---
 
-## Implementation roadmap (milestones)
+## 6. Decisions
 
-1. **Foundation**: repo, Docker Compose (api+db+redis), FastAPI skeleton, SQLAlchemy+Alembic, `users` + JWT auth, CI, health/metrics.
-2. **Ledger core**: accounts, categories, transactions+postings with zero-sum invariant, transfers, balances, net worth. Invariant tests.
-3. **Expense UX**: budgets, recurring (worker), tags, multi-currency + fx, reporting endpoints.
-4. **Group split**: split service, `split_detail`, settlement flow, receivable accounts. Tests proving expense = my share only and net-worth correctness.
-5. **Portfolio core**: brokers, instruments, investment transactions, derived holdings + cost basis, ledger cash linkage.
-6. **Market data**: provider interface + one free adapter + Redis cache + manual entry + daily price job.
-7. **Performance + rebalancing**: snapshots job, TWR, XIRR, rebalancing suggester.
-8. **Flutter client**: generate Dart client from OpenAPI, auth, ledger entry+list, split UI, portfolio dashboard, offline cache.
-9. **Polish**: reporting dashboards, observability, docs, seed/demo data.
-
----
-
-## Verification
-
-- **Backend tests** (`pytest` + testcontainers Postgres):
-  - Ledger invariant: every transaction's postings sum to zero per currency.
-  - Split case: $300 dinner, $100 mine -> expense total == $100, receivable == $200, net-worth delta correct; repayment reduces receivable, adds no income.
-  - Transfer: no P&L / net-worth change.
-  - Multi-currency: cross-currency transaction posts correctly, FX gain/loss recorded.
-  - Recurring: worker materializes due transactions, advances next_run.
-  - Portfolio: holdings/cost basis from known sequence; TWR on hand-computed scenario; XIRR against known-answer cashflows; rebalancing reaches target % within tolerance.
-- **API contract**: OpenAPI generates cleanly; generated Dart client compiles.
-- **End-to-end manual**: `docker compose up`; create user -> add accounts -> log expense -> log split dinner + repayment (verify balances/expense) -> add broker + buys + dividend -> fetch quotes -> view performance + rebalancing. Drive via Flutter or Swagger UI.
-- **CI green**: ruff, mypy, tests on push.
-
----
-
-## Deferred enhancements
-
-- FIFO lot tracking + tax-lot reporting (start with average cost).
-- Shared/household ledgers (ledger_access table designed above).
-- OIDC / passkeys auth.
-- Import (CSV/OFX) from banks/brokers.
-- Recurring splits.
-- Receipt/bill image storage (add MinIO when needed).
+1. Expense tracking, group splits, and portfolio management share one ledger.
+2. Personal, shared, and household ledgers; `ledger_access` scopes every query.
+3. Offline creates only, with client UUIDs and an outbox; no offline edits, voids, or settlements.
+4. Foreign-currency accounts are valued in the base currency; FX impact is a memo, never a posting.
+5. Metadata edits in place; money, account, or date changes reverse and replace; delete is a void.
+6. Average cost basis with a complete trade log, so FIFO lots can be replayed.
+7. The Firebase app has no production data to migrate; it is a UI reference.
+8. English and `zh-Hans` through ARB files; new locales need only new ARB files.
+9. iOS, Android, desktop, and web; the API stays client-agnostic.
+10. Single-user self-host: first run creates the admin, registration closes, schema stays multi-user.
