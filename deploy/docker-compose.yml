@@ -5,10 +5,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://finc:finc@db:5432/finc
-      - JWT_SECRET_KEY=change-me-in-production
-      - ACCESS_TOKEN_SALT=change-me-in-production
+    env_file:
+      - .env
     depends_on:
       - db
 
