@@ -42,7 +42,7 @@ def create_app() -> FastAPI:
         """Report readiness by checking the database connection."""
         try:
             await db.execute(text("SELECT 1"))
-        except SQLAlchemyError:
+        except (SQLAlchemyError, OSError):
             return error_response(503, "system.not_ready", "Database unavailable")
         return JSONResponse(status_code=200, content={"status": "ok"})
 
