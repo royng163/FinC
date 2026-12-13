@@ -76,6 +76,7 @@ docs/      System design, data model, features, delivery
 - [System design](docs/SYSTEM_DESIGN.md): architecture, structure, stack, accounting rules
 - [Data model](docs/DATA_MODEL.md): column-level schema for every table
 - [Features](docs/FEATURES.md): scope
+- [API standard](docs/API_STANDARD.md): paths, payloads, pagination, errors
 - [Self-hosting](docs/SELF_HOSTING.md): deployment, upgrades, backups
 - [Contributing](CONTRIBUTING.md): setup, branches, commits, pull requests
 
