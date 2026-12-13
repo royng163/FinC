@@ -11,14 +11,63 @@ Non-goals: bank/broker sync, tax filing, offline edits or voids, plugins. Decisi
 
 ## 1. Architecture
 
-Modular monolith: bounded contexts are Python packages layered as `router (HTTP) -> service (domain
-logic) -> SQLAlchemy models/session`. There is no repository abstraction.
+Modular monolith. Six bounded contexts live in one FastAPI deployable and are layered as
+`router (HTTP) -> service (domain logic) -> SQLAlchemy models/session`. There is no repository
+abstraction. This is the common layered structure for FastAPI services; FastAPI itself does not
+prescribe a layout.
 
 ![FinC system architecture](diagrams/finc-architecture.png)
 
 FastAPI owns all six contexts and is the only writer to PostgreSQL. Redis caches quotes, brokers SAQ
 jobs, and holds rate-limit counters; the SAQ worker materializes recurring transactions, fetches
-prices, and writes snapshots. Caddy terminates TLS. Stack decisions: `TECH_STACK_ANALYSIS.md`.
+prices, and writes snapshots. Caddy terminates TLS.
+
+### 1.1 Project structure
+
+```
+backend/app/
+  main.py          app factory, router wiring, health endpoints
+  core/            config, database session, security, error handling
+  auth/            users, sessions, tokens
+  ledger/          accounts, categories, transactions, postings, budgets, recurring rules, FX
+  splits/          contacts, groups, allocations, settlements
+  portfolio/       brokers, instruments, trades, holdings, performance, rebalancing
+  marketdata/      provider interface, adapters, price cache
+  reporting/       aggregate reports
+  worker/          scheduled jobs
+client/lib/
+  app/             bootstrap, routing, theme
+  core/            API client, local store, localization
+  features/        auth, accounts, transactions, splits, portfolio, reports
+deploy/            Compose, Caddy, environment example
+```
+
+Rules that keep files small:
+
+- One package per bounded context. The context owns its router, schemas, service, and models.
+- Inside a context, split by aggregate (`ledger/accounts/`, `ledger/transactions/`) once it holds
+  more than a router and one service.
+- Routers validate and delegate. Services own transactions, invariants, and cross-aggregate logic.
+  Models carry schema only.
+- A context calls another through its service, never by importing its models. A shared helper needs
+  a second real caller before it leaves its package.
+- A file past roughly 1000 lines is a review signal to split by responsibility, not a hard limit.
+
+### 1.2 Stack
+
+| Area           | Choice                                                 |
+| -------------- | ------------------------------------------------------ |
+| Backend        | FastAPI, Pydantic v2, SQLAlchemy 2.x async, Alembic    |
+| Database       | PostgreSQL 16                                          |
+| Queue          | Redis with SAQ, cron inside the worker                 |
+| Client         | Flutter with Riverpod, go_router, dio, Drift           |
+| Offline        | Append-only creates with client UUIDs                  |
+| Auth           | PyJWT, pwdlib/Argon2, opaque rotating refresh sessions |
+| Accounting     | Double-entry ledger with signed postings               |
+| Market data    | Provider interface, one free adapter, manual prices    |
+| API contract   | OpenAPI to a generated Dart client                     |
+| Infrastructure | Docker Compose with Caddy                              |
+| Tooling        | uv, ruff, mypy strict, pytest                          |
 
 ---
 
