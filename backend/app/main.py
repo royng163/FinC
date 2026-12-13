@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.errors import install_error_handlers
+
 
 def create_app() -> FastAPI:
     app = FastAPI(
@@ -8,6 +10,8 @@ def create_app() -> FastAPI:
         description="Personal finance app - expense tracking + portfolio management",
         version="0.1.0",
     )
+
+    install_error_handlers(app)
 
     app.add_middleware(
         CORSMiddleware,
