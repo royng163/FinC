@@ -61,9 +61,10 @@ ledger_transactions(
   ledger_id uuid -> ledgers,
   date date not null,                         -- local calendar date, not a timestamp
   description text not null, payee text null, note text null,
-  kind text check (standard, transfer, split, investment, reversal),
+  kind text check (standard, transfer, split, investment, reversal, refund),
   recurring_rule_id uuid null -> recurring_rules, scheduled_date date null,
   voided_at timestamptz null, reversal_of_id uuid null -> ledger_transactions,
+  refund_of_id uuid null -> ledger_transactions,  -- several partial refunds may share one original
   created_at timestamptz, updated_at timestamptz,
   unique (recurring_rule_id, scheduled_date)
   -- partial unique index: unique (reversal_of_id) where reversal_of_id is not null

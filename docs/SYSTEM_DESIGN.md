@@ -172,7 +172,19 @@ Rules:
 - Splits are recorded in the ledger base currency; multi-currency settlements carry an FX memo.
 - "Someone else paid" uses a payable account, the same mechanism with the signs reversed.
 
-### 4.2 Multi-currency
+### 4.2 Refunds
+
+A refund is a linked transaction, not a reversal, unless it cancels the purchase.
+
+- Partial refund: negative postings in the original category. A $50 refund on a $300 purchase posts
+  `Food -50`, `Bank +50`; reports net the category and a refund is never income.
+- Full cancellation: a reversal transaction linked with `reversal_of_id`, so both entries stay
+  visible. Do not delete the original.
+- `refund_of_id` points at the refunded transaction. Several partial refunds may share one original.
+- A refund carries no receivable. When a split purchase is refunded, only your share is refunded;
+  the receivable is settled by the contact paying you, or reversed as its own transaction.
+
+### 4.3 Multi-currency
 
 Foreign-currency accounts use base-currency valuation. FX impact is a report memo; there are no
 revaluation or realized/unrealized FX gain/loss postings.
@@ -196,7 +208,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 - FX lookup: manual rate, then the provider, then the nearest prior date. Store the rate on the
   posting, flag stale rates, and carry weekend rates forward.
 
-### 4.3 Recurring transactions
+### 4.4 Recurring transactions
 
 - `rrule` plus `dtstart` and an IANA timezone. Use `python-dateutil.rrule`.
 - The worker runs hourly, computes due dates in the user's timezone, and creates normal transactions
@@ -207,7 +219,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 - Editing a rule affects future occurrences only. Generated transactions are ordinary transactions;
   editing or voiding one does not change the rule.
 
-### 4.4 Portfolio
+### 4.5 Portfolio
 
 - Holdings are derived from `investment_transactions`: sum quantity by instrument across all broker
   accounts in the ledger. The same instrument can be held at multiple brokers.
@@ -227,7 +239,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 - Dividends store gross, taxes, and net. The ledger mirror is `Broker Cash +net`, `Tax Expense +tax`,
   `Dividend Income -gross`.
 
-### 4.5 Performance and rebalancing
+### 4.6 Performance and rebalancing
 
 - External cash flows are deposits and withdrawals only. Dividends, interest, fees, and trades are
   internal.
@@ -245,7 +257,7 @@ The base legs sum to zero and each account holds the correct currency balance.
   suggested buy/sell amounts. Honor a cash buffer, drift threshold, and minimum trade size. The
   engine suggests; it never executes trades.
 
-### 4.6 Market data
+### 4.7 Market data
 
 - `MarketDataProvider` interface with `get_quote` and `get_historical`, backed by one free adapter.
 - Manual price entry is always available and takes precedence for that date. A nightly job must not
@@ -361,3 +373,4 @@ family.
 8. English and `zh-Hans` through ARB files; new locales need only new ARB files.
 9. iOS, Android, desktop, and web; the API stays client-agnostic.
 10. Single-user self-host: first run creates the admin, registration closes, schema stays multi-user.
+11. Refunds are linked transactions with negative postings; a full cancellation is a reversal.
