@@ -15,6 +15,7 @@ Backend, from `backend/`:
 
 ```bash
 uv sync --extra dev
+uv run pre-commit install
 uv run uvicorn app.main:app --reload
 ```
 
