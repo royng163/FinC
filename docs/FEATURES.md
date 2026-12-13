@@ -55,6 +55,7 @@ append-only creates of transactions and splits.
 - Transfers between accounts
 - Tags
 - Void/reversal flow
+- Refunds linked to the original transaction, with full cancellation as a reversal
 - Ledger switcher and ledger settings
 - Default chart of accounts for new ledgers, with stable category keys
 
