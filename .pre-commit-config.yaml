@@ -13,6 +13,6 @@ repos:
         pass_filenames: false
       - id: mypy
         name: mypy
-        entry: bash -c 'cd backend && exec uv run mypy app'
+        entry: bash -c 'cd backend && exec uv run mypy app tests'
         language: system
         pass_filenames: false
