@@ -321,16 +321,22 @@ family.
 
 ### 5.4 API contract
 
-- Plain resources, no global `{data, meta}` envelope. A list response is
-  `{ "items": [...], "next_cursor": "..." }`.
+The normative rules for paths, payloads, pagination, errors, idempotency, and versioning are in
+[`API_STANDARD.md`](API_STANDARD.md), which follows the Google API Improvement Proposals with three
+recorded departures. The design-level constraints that shape them:
+
+- Success responses are plain resources; lists use `items` and `next_cursor`.
 - Money and quantities are strings; currency is a separate field.
-- Errors use a stable code and params. Validation errors are normalized to the same shape.
-- Transactions use cursor pagination by `(date, created_at, id)`. Config lists may use limit/offset.
-- Idempotency: transactions and accounts accept client-generated UUIDs. Other POSTs accept an
-  `Idempotency-Key` header. Retries and offline replays must not double-post.
+- Errors carry a stable code and params; the client localizes by code and never parses `message`.
+- Transactions use cursor pagination by `(date, created_at, id)`. Config lists may use `limit` and
+  `offset`.
+- Idempotency: transactions and accounts accept client-generated UUIDs; other POSTs accept an
+  `Idempotency-Key` header.
 - All clients use Bearer tokens; the auth model is shared across platforms.
 - OpenAPI operation ids are stable; the generated Dart client is regenerated after every contract
   change.
+
+---
 
 ### 5.5 Audit, deletion, export, and backup
 

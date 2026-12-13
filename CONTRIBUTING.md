@@ -14,6 +14,7 @@ management on one double-entry ledger. Contributions are welcome.
 Backend, from `backend/`:
 
 ```bash
+cp .env.example .env
 uv sync --extra dev
 uv run pre-commit install
 uv run uvicorn app.main:app --reload
@@ -115,4 +116,5 @@ holds that context.
 - Architecture, accounting rules, and structure: `docs/SYSTEM_DESIGN.md`
 - Column-level schema: `docs/DATA_MODEL.md`
 - Scope: `docs/FEATURES.md`
+- API rules: `docs/API_STANDARD.md`
 - Production deployment: `docs/SELF_HOSTING.md`
