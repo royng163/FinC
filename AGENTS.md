@@ -23,6 +23,7 @@ tree. Repo-wide rules in this file always apply.
 - `docs/SYSTEM_DESIGN.md`: architecture, structure, stack, accounting rules
 - `docs/DATA_MODEL.md`: column-level schema for every table
 - `docs/FEATURES.md`: product scope
+- `docs/API_STANDARD.md`: paths, payloads, pagination, errors
 - `docs/SELF_HOSTING.md`: deployment, upgrades, backups
 - `CONTRIBUTING.md`: setup, branches, commits, pull requests
 
@@ -44,7 +45,7 @@ Backend, from `backend/`:
 ```bash
 uv sync --extra dev
 uv run ruff check . && uv run ruff format --check .
-uv run mypy app
+uv run mypy app tests
 uv run pytest
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
@@ -91,12 +92,20 @@ backend/app/worker/       scheduled jobs (recurring, prices, snapshots)
 
 ## API conventions
 
+Paths, payloads, pagination, and errors follow `docs/API_STANDARD.md`.
+
 - Base path `/api/v1`, Bearer access token.
 - Money values are JSON strings (`"100.50"`), never JSON floats. Include a separate currency code.
 - Errors carry a stable machine code plus an English fallback, so clients can localize without
   parsing messages.
-- Transaction lists use cursor pagination. Small config lists may use limit/offset.
+- Transaction lists use cursor pagination (`limit`, `cursor`, `next_cursor`). Small config lists may
+  use `limit` and `offset`.
 - Regenerate the Dart client after every OpenAPI change; never hand-edit generated code.
+
+## Code comments
+
+- Every function starts with a one-line docstring; use a longer one when the contract needs it.
+- Inline comments explain non-obvious rules only, at most two lines. Do not narrate edits or history.
 
 ## Documentation
 
