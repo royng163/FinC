@@ -68,15 +68,16 @@ uv run pytest
 backend/   FastAPI app, Alembic migrations, tests
 client/    Flutter app (not scaffolded yet)
 deploy/    Docker Compose, Caddy, env example
-docs/      Design, features, stack decisions, SDLC
+docs/      System design, data model, features, delivery
 ```
 
 ## Docs
 
-- [System design](docs/SYSTEM_DESIGN.md): architecture, data model, accounting rules
-- [Features](docs/FEATURES.md): scope and status
-- [Tech stack](docs/TECH_STACK_ANALYSIS.md): decisions and rejected alternatives
-- [SDLC](docs/SDLC.md): milestones, quality gates, git workflow
+- [System design](docs/SYSTEM_DESIGN.md): architecture, structure, stack, accounting rules
+- [Data model](docs/DATA_MODEL.md): column-level schema for every table
+- [Features](docs/FEATURES.md): scope
+- [Self-hosting](docs/SELF_HOSTING.md): deployment, upgrades, backups
+- [Contributing](CONTRIBUTING.md): setup, branches, commits, pull requests
 
 ## License
 

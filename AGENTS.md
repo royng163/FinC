@@ -20,11 +20,11 @@ tree. Repo-wide rules in this file always apply.
 
 ## Read first
 
-- `docs/SYSTEM_DESIGN.md`: data model and accounting rules
+- `docs/SYSTEM_DESIGN.md`: architecture, structure, stack, accounting rules
 - `docs/DATA_MODEL.md`: column-level schema for every table
 - `docs/FEATURES.md`: product scope
-- `docs/TECH_STACK_ANALYSIS.md`: stack decisions
-- `docs/SDLC.md`: delivery process, quality gates, git workflow
+- `docs/SELF_HOSTING.md`: deployment, upgrades, backups
+- `CONTRIBUTING.md`: setup, branches, commits, pull requests
 
 ## Current state
 
@@ -98,15 +98,16 @@ backend/app/worker/       scheduled jobs (recurring, prices, snapshots)
 - Transaction lists use cursor pagination. Small config lists may use limit/offset.
 - Regenerate the Dart client after every OpenAPI change; never hand-edit generated code.
 
+## Documentation
+
+Docs describe the finished product in the present tense. State the decision and the rule that
+follows. No dates, no stage or roadmap wording, no rejected alternatives; git history holds that
+context. Column-level schema lives in `DATA_MODEL.md`, not in the design doc.
+
 ## Git
 
 - `master` is the only long-lived branch and always deployable. Every change lands on a short-lived
-  `feature/...` or `fix/...` branch and merges back; documentation-only changes may go directly to
-  `master`.
+  branch and merges back; documentation-only changes may go directly to `master`.
 - Merge with a merge commit and keep the branch's commits intact; do not squash.
-- Conventional commits: `feat(scope): ...`, `fix(scope): ...`, `chore(scope): ...`,
-  `docs(scope): ...`, `test(scope): ...`.
-- Scopes: `auth`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, `ui`, `client`,
-  `deploy`, `docs`.
+- Branch names, commit types, and scopes follow `CONTRIBUTING.md`.
 - Backend first, then regenerate the client, then client changes.
-- Do not run `git push`.
