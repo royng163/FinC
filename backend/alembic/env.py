@@ -12,6 +12,7 @@ import app.auth.models  # noqa: F401
 import app.ledger.accounts.models  # noqa: F401
 import app.ledger.books.models  # noqa: F401
 import app.ledger.currencies.models  # noqa: F401
+import app.ledger.fx.models  # noqa: F401
 import app.ledger.tags.models  # noqa: F401
 import app.ledger.transactions.models  # noqa: F401
 from app.core.config import settings

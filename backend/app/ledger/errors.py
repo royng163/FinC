@@ -33,3 +33,7 @@ REFUND_INVALID = "ledger.refund_invalid"
 TAG_NOT_FOUND = "ledger.tag_not_found"
 TAG_EXISTS = "ledger.tag_exists"
 INVALID_CURSOR = "ledger.invalid_cursor"
+
+FX_RATE_NOT_FOUND = "fx.rate_unavailable"
+FX_RATE_EXISTS = "fx.rate_exists"
+FX_RATE_INVALID = "fx.rate_invalid"

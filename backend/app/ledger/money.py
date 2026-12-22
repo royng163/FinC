@@ -54,3 +54,10 @@ def compute_base_amount(
     with localcontext() as context:
         context.prec = DECIMAL_PRECISION
         return quantize_money(amount * fx_rate, base_decimals)
+
+
+def invert_rate(value: Decimal) -> Decimal:
+    """Invert a positive FX rate without losing intermediate precision."""
+    with localcontext() as context:
+        context.prec = DECIMAL_PRECISION
+        return quantize_rate(Decimal("1") / value)
