@@ -57,13 +57,19 @@ class Account(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        doc="Owner of a private balance account; null for book categories.",
     )
     book_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("books.id", ondelete="CASCADE"), nullable=True
+        ForeignKey("books.id", ondelete="CASCADE"),
+        nullable=True,
+        doc="Book that owns an income or expense category; null for private accounts.",
     )
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=True
+        ForeignKey("accounts.id", ondelete="RESTRICT"),
+        nullable=True,
+        doc="Optional same-scope account or category parent.",
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     type: Mapped[AccountType] = mapped_column(
@@ -77,15 +83,22 @@ class Account(Base):
             values_callable=enum_values,
         ),
         nullable=False,
+        doc="Balance account type or income/expense category type.",
     )
     subtype: Mapped[str | None] = mapped_column(String(32), nullable=True)
     currency: Mapped[str | None] = mapped_column(
-        ForeignKey("currencies.code", ondelete="RESTRICT"), nullable=True
+        ForeignKey("currencies.code", ondelete="RESTRICT"),
+        nullable=True,
+        doc="Native currency of a balance account; null for income and expense categories.",
     )
     icon: Mapped[str | None] = mapped_column(String(64), nullable=True)
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Set when the account is archived; postings remain for history.",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

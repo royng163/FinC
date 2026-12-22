@@ -17,13 +17,22 @@ class Book(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        doc="User who created and owns the book.",
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     base_currency: Mapped[str] = mapped_column(
-        ForeignKey("currencies.code", ondelete="RESTRICT"), nullable=False
+        ForeignKey("currencies.code", ondelete="RESTRICT"),
+        nullable=False,
+        doc="Reporting currency for this book's base_amount values and reports.",
     )
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Set when the book is archived; reads remain available and writes are rejected.",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -54,6 +63,7 @@ class BookMember(Base):
             values_callable=enum_values,
         ),
         nullable=False,
+        doc="Owner manages book and members; editor writes book data; viewer is read-only.",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

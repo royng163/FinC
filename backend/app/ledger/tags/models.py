@@ -15,7 +15,9 @@ class Tag(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     book_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("books.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("books.id", ondelete="CASCADE"),
+        nullable=False,
+        doc="Book whose transactions can use this tag.",
     )
     name: Mapped[str] = mapped_column(String(50), nullable=False)
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)

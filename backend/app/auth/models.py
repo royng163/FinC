@@ -24,6 +24,7 @@ class User(Base):
         nullable=False,
         default="USD",
         server_default="USD",
+        doc="User reporting currency for private net worth and new books.",
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
