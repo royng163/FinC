@@ -66,6 +66,17 @@ def test_quantize_rate_and_base_amount() -> None:
     ) == Decimal("0.000000000000000001")
 
 
+def test_large_precision_values_do_not_overflow_decimal_context() -> None:
+    """Full NUMERIC(38, 18) precision survives multiplication and quantization."""
+    assert quantize_rate(Decimal("10000000000")) == Decimal("10000000000.000000000000000000")
+    assert compute_base_amount(Decimal("0.00000001"), Decimal("10000000000"), 2) == Decimal(
+        "100.00"
+    )
+    assert quantize_money(Decimal("99999999999999999999.123456789012345678"), 18) == Decimal(
+        "99999999999999999999.123456789012345678"
+    )
+
+
 def test_currency_catalog_fits_schema_constraints() -> None:
     """Currency catalog codes are unique and decimals fit the numeric schema."""
     assert len({currency.code for currency in CURRENCIES}) == len(CURRENCIES)

@@ -12,6 +12,8 @@ from app.core.errors import error_response, install_error_handlers
 from app.ledger.accounts.categories_router import router as categories_router
 from app.ledger.accounts.router import router as accounts_router
 from app.ledger.books.router import router as books_router
+from app.ledger.tags.router import router as tags_router
+from app.ledger.transactions.router import router as transactions_router
 
 
 def create_app() -> FastAPI:
@@ -37,6 +39,8 @@ def create_app() -> FastAPI:
     app.include_router(books_router)
     app.include_router(accounts_router)
     app.include_router(categories_router)
+    app.include_router(transactions_router)
+    app.include_router(tags_router)
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

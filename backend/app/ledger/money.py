@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
 PRECISION = 38
 SCALE = 18
@@ -9,6 +9,7 @@ RATE_SCALE = MONEY_SCALE
 
 MONEY_LIMIT = Decimal("100000000000000000000")
 RATE_LIMIT = MONEY_LIMIT
+DECIMAL_PRECISION = 80
 
 
 class MoneyParseError(ValueError):
@@ -32,12 +33,16 @@ def quantize_money(value: Decimal, decimals: int) -> Decimal:
     """Round a decimal amount to the currency's decimal places, half-up."""
     if decimals < 0 or decimals > SCALE:
         raise ValueError("currency decimals must be between 0 and 18")
-    return value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    with localcontext() as context:
+        context.prec = DECIMAL_PRECISION
+        return value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
 
 
 def quantize_rate(value: Decimal) -> Decimal:
     """Round an FX rate to the fixed eighteen-decimal rate scale, half-up."""
-    return value.quantize(RATE_SCALE, rounding=ROUND_HALF_UP)
+    with localcontext() as context:
+        context.prec = DECIMAL_PRECISION
+        return value.quantize(RATE_SCALE, rounding=ROUND_HALF_UP)
 
 
 def compute_base_amount(
@@ -46,4 +51,6 @@ def compute_base_amount(
     base_decimals: int,
 ) -> Decimal:
     """Compute the posting value in the book base currency."""
-    return quantize_money(amount * fx_rate, base_decimals)
+    with localcontext() as context:
+        context.prec = DECIMAL_PRECISION
+        return quantize_money(amount * fx_rate, base_decimals)

@@ -112,3 +112,39 @@ async def create_category(
     assert response.status_code == 201, response.text
     data: dict[str, Any] = response.json()
     return data
+
+
+async def create_tag(
+    client: AsyncClient,
+    headers: dict[str, str],
+    book_id: str,
+    *,
+    name: str,
+    color: str | None = None,
+) -> dict[str, Any]:
+    """Create a book tag and return its JSON."""
+    payload: dict[str, Any] = {"name": name}
+    if color is not None:
+        payload["color"] = color
+    response = await client.post(
+        f"/api/v1/books/{book_id}/tags",
+        headers=headers,
+        json=payload,
+    )
+    assert response.status_code == 201, response.text
+    data: dict[str, Any] = response.json()
+    return data
+
+
+async def post_transaction(
+    client: AsyncClient,
+    headers: dict[str, str],
+    book_id: str,
+    payload: dict[str, Any],
+) -> Any:
+    """Post a transaction and return the raw response."""
+    return await client.post(
+        f"/api/v1/books/{book_id}/transactions",
+        headers=headers,
+        json=payload,
+    )
