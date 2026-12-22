@@ -1,0 +1,21 @@
+from __future__ import annotations
+
+BOOK_NOT_FOUND = "book.not_found"
+BOOK_FORBIDDEN = "book.forbidden"
+BOOK_ARCHIVED = "book.archived"
+BOOK_ID_CONFLICT = "book.id_conflict"
+BOOK_MEMBER_NOT_FOUND = "book.member_not_found"
+BOOK_MEMBER_EXISTS = "book.member_exists"
+BOOK_MEMBER_ROLE_INVALID = "book.member_role_invalid"
+BOOK_MEMBER_USER_NOT_FOUND = "book.member_user_not_found"
+
+CURRENCY_INVALID = "ledger.currency_invalid"
+ACCOUNT_NOT_FOUND = "ledger.account_not_found"
+ACCOUNT_EXISTS = "ledger.account_exists"
+ACCOUNT_ID_CONFLICT = "ledger.account_id_conflict"
+ACCOUNT_TYPE_INVALID = "ledger.account_type_invalid"
+ACCOUNT_CURRENCY_REQUIRED = "ledger.account_currency_required"
+ACCOUNT_CURRENCY_FORBIDDEN = "ledger.account_currency_forbidden"
+ACCOUNT_PARENT_INVALID = "ledger.account_parent_invalid"
+ACCOUNT_TYPE_MISMATCH = "ledger.account_type_mismatch"
+ACCOUNT_ARCHIVED = "ledger.account_archived"
