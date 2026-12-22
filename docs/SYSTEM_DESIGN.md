@@ -29,7 +29,7 @@ backend/app/
   main.py          app factory, router wiring, health endpoints
   core/            config, database session, security, error handling
   auth/            users, sessions, tokens
-  ledger/          accounts, categories, transactions, postings, budgets, recurring rules, FX
+  ledger/          books, accounts, categories, transactions, postings, budgets, recurring rules, FX
   splits/          contacts, groups, allocations, settlements
   portfolio/       brokers, instruments, trades, holdings, performance, rebalancing
   marketdata/      provider interface, adapters, price cache
@@ -71,15 +71,29 @@ Rules that keep files small:
 
 ---
 
-## 2. Tenancy and ledger scope
+## 2. Tenancy, private assets, and books
 
-A user can own or access several ledgers (personal, business, household, shared).
+Each user owns one private asset pool: asset, liability, equity, crypto, and portfolio accounts. The
+same accounts and balances are available across all books the user owns, so a transfer from a bank
+account to a broker cash account is one balanced transaction regardless of which book records it.
 
-- `ledger_access` holds one `owner` row per ledger plus one row per member with a role.
-- Every financial row carries `ledger_id`; `user_id` means "created by", not the isolation boundary.
-- Every request resolves the active ledger and verifies membership.
-- Resources are nested under `/api/v1/ledgers/{ledger_id}`; the client sends the id explicitly,
-  never a token claim that can go stale.
+Books partition reporting and collaboration:
+
+- A book owns its transactions, income/expense categories, budgets, recurring rules, tags, and
+  reports.
+- Every transaction belongs to one book and records its `created_by_user_id`.
+- Balance-account postings in a transaction must reference the transaction creator's private
+  accounts. Category postings must reference categories owned by the transaction's book.
+- `book_members` holds one `owner` row per book plus invited members with an `editor` or `viewer`
+  role. Owners manage book settings and membership; owners and editors record transactions and edit
+  categories and budgets; viewers are read-only.
+- Members can read all transactions in a shared book. They can edit, void, reverse, or refund only
+  transactions they created. Other members' private account identifiers, names, and balances are
+  never exposed.
+- Every request resolves either the caller's account ownership or an active book membership. The
+  client sends the id explicitly, never a token claim that can go stale.
+- Book-scoped resources are nested under `/api/v1/books/{book_id}`. Private account and portfolio
+  resources use `/api/v1/accounts` and `/api/v1/broker-accounts`.
 
 ---
 
@@ -104,13 +118,20 @@ Postings store **debit-positive** signed amounts. Pick this once and never flip 
 
 ### 3.2 Money, currency, and rounding
 
-- Amounts `NUMERIC(20,6)`, quantities `NUMERIC(28,10)`, FX rates `NUMERIC(20,10)`; `Decimal` in
-  Python.
+- Amounts, quantities, prices, and FX rates use `NUMERIC(38,18)`; percentages use `NUMERIC(7,4)`;
+  Python arithmetic uses `Decimal`.
+- Currency and crypto asset codes are 3 to 12 uppercase alphanumeric characters. The `currencies`
+  table stores each code's kind (`fiat` or `crypto`) and native decimal precision: for example USD
+  2, JPY 0, KWD 3, BTC 8, SOL 9, ETH 18. Accounts, books, users, and postings reference this table.
 - API money is a JSON string with a separate currency code. JSON floats lose precision.
-- Every posting stores `amount` in its currency, `base_amount` at the transaction date, and the
-  `fx_rate` used; reports never re-convert with today's rate.
-- Round only at boundaries, half-up, in minor units. Split remainders use largest remainder and sum
-  to the total exactly. Minor units come from a currency table (JPY, KWD, crypto).
+- Every posting stores `amount` in its currency, `base_amount` in the book's base currency at the
+  transaction date, and the `fx_rate` used; book reports never re-convert with today's rate.
+- Round only at boundaries, half-up, using the currency's declared decimals. Split remainders use
+  largest remainder and sum to the total exactly. Crypto accounts keep native crypto precision.
+- Each user has a private base currency for net worth and new books. Each book has a base currency
+  for its reports and `base_amount` values; shared-book reports are consistent across members.
+  Private asset net worth values native balances in the user's base currency at the current rate and
+  shows the difference from historical `base_amount` as an FX memo.
 
 ### 3.3 Schema
 
@@ -119,16 +140,19 @@ Table names are plural snake_case. Column-level definitions for every table are 
 
 ### 3.4 Invariants
 
-1. `sum(base_amount) = 0` for every transaction.
+1. `sum(base_amount) = 0` for every transaction, valued in the book's base currency.
 2. A transaction entirely in one currency also has `sum(amount) = 0`. Transactions that span
    currencies are balanced in `base_amount`; they do not require per-currency clearing.
-3. For asset, liability, and equity accounts, posting currency equals account currency. Income and
-   expense categories are currency-agnostic.
+3. Asset, liability, and equity accounts belong to one user, require a currency, and hold balances
+   in that currency. Income and expense categories belong to one book and are currency-agnostic.
 4. Postings are immutable. Description, payee, note, and tags may be edited in place. Changing an
    amount, account, or date creates a reversal plus a replacement transaction. Removing a
    transaction is a void (`voided_at`), never a hard delete.
 5. Every balance change goes through the ledger service, including portfolio cash movements.
-6. One receivable account per contact and currency; one budget per category, period, and start date;
+6. Balance-account postings reference the transaction creator's private accounts; category postings
+   reference the transaction's book. A book member cannot see or use another member's private
+   accounts, and only the transaction creator may edit, void, reverse, or refund it.
+7. One receivable account per contact and currency; one budget per category, period, and start date;
    one generated occurrence per recurring rule and scheduled date; one price per instrument, date,
    and source.
 
@@ -141,7 +165,7 @@ Table names are plural snake_case. Column-level definitions for every table are 
 Example: a $300 dinner, your share $100, Alice owes $200.
 
 ```
-ledger_transaction "Dinner with friends" (kind=split)
+transaction "Dinner with friends" (kind=split)
   Bank                     -300
   Food                     +100   -- only your share is an expense
   Receivable: Alice        +200   -- asset, not income
@@ -150,7 +174,7 @@ ledger_transaction "Dinner with friends" (kind=split)
 Alice repays $80:
 
 ```
-ledger_transaction "Alice repays"
+transaction "Alice repays"
   Bank                     +80
   Receivable: Alice        -80
 ```
@@ -158,7 +182,7 @@ ledger_transaction "Alice repays"
 If Alice never pays and you write it off:
 
 ```
-ledger_transaction "Write off Alice"
+transaction "Write off Alice"
   Bad Debt Expense         +20
   Receivable: Alice        -20
 ```
@@ -169,7 +193,9 @@ Rules:
 - `split_details` holds the allocation and `split_settlements` links payments. The receivable balance
   is the source of truth; there is no `settled_amount` cache.
 - Remainders use largest remainder: $100 in three is 33.34, 33.33, 33.33, assigned deterministically.
-- Splits are recorded in the ledger base currency; multi-currency settlements carry an FX memo.
+- Splits are recorded in the book base currency; multi-currency settlements carry an FX memo.
+- Receivable accounts are private user assets; contacts and split definitions belong to a book, so
+  shared-book collaborators can track their own receivables without exposing bank balances.
 - "Someone else paid" uses a payable account, the same mechanism with the signs reversed.
 
 ### 4.2 Refunds
@@ -189,9 +215,11 @@ A refund is a linked transaction, not a reversal, unless it cancels the purchase
 Foreign-currency accounts use base-currency valuation. FX impact is a report memo; there are no
 revaluation or realized/unrealized FX gain/loss postings.
 
-- Asset and liability accounts have a currency and hold balances in it.
-- A transaction balances in base value (`sum(base_amount) = 0`); one entirely in a single currency
-  also balances in that currency.
+- Asset and liability accounts have a currency or crypto asset code and hold balances in native
+  units with per-asset decimal precision. Crypto accounts follow the same rules as foreign-currency
+  accounts, including crypto and stablecoin credit cards.
+- A transaction balances in the book's base value (`sum(base_amount) = 0`); one entirely in a single
+  currency also balances in that currency.
 - A cross-currency transfer uses no FX clearing account. Converting 100 USD to 85 EUR at 1.176:
 
 ```
@@ -203,8 +231,9 @@ The base legs sum to zero and each account holds the correct currency balance.
 
 - Do **not** post `Bank USD -100`, `Food EUR +85`, `FX Gain +15`; it mixes units and invents a gain.
 - Foreign balances are valued at the current rate for net worth. The gap against historical
-  `base_amount` is an FX memo, not a posting: ledger balances are historical, dashboard net worth is
-  current.
+  `base_amount` is an FX memo, not a posting: account balances are historical in account currency,
+  book reports use historical posting base values, and dashboard net worth is current in the user's
+  base currency.
 - FX lookup: manual rate, then the provider, then the nearest prior date. Store the rate on the
   posting, flag stale rates, and carry weekend rates forward.
 
@@ -212,7 +241,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 
 - `rrule` plus `dtstart` and an IANA timezone. Use `python-dateutil.rrule`.
 - The worker runs hourly, computes due dates in the user's timezone, and creates normal transactions
-  with `recurring_rule_id` and `scheduled_date`.
+  in the rule's book with `recurring_rule_id` and `scheduled_date`.
 - The unique constraint on `(recurring_rule_id, scheduled_date)` makes retries idempotent.
 - `catch_up` decides whether missed occurrences are all created or only the latest. Cap catch-up per
   run to avoid a burst after downtime.
@@ -222,16 +251,17 @@ The base legs sum to zero and each account holds the correct currency balance.
 ### 4.5 Portfolio
 
 - Holdings are derived from `investment_transactions`: sum quantity by instrument across all broker
-  accounts in the ledger. The same instrument can be held at multiple brokers.
+  accounts in the user's asset pool. The same instrument can be held at multiple brokers.
 - Cost basis: average cost for display and P&L. Every trade, fee, tax, split, and broker transfer is
   recorded so FIFO lots can be replayed. Manual edits cannot erase the trade history. Cost basis is
-  kept in the instrument currency; reports convert to the ledger base and label the rate used.
-- Cash linkage: `broker_accounts.ledger_cash_account_id` points to a ledger asset account. Deposits,
-  withdrawals, dividends, interest, fees, buys, and sells create a mirrored ledger transaction in the
-  same database transaction.
-- Buys and sells use an `investment_clearing` equity account so the ledger cash stays correct without
+  kept in the instrument currency; reports convert to the user's base currency and label the rate
+  used.
+- Cash linkage: `broker_accounts.ledger_cash_account_id` points to a private user asset account.
+  Deposits, withdrawals, dividends, interest, fees, buys, and sells create a mirrored ledger
+  transaction in the book that records the investment transaction, in the same database transaction.
+- Buys and sells use an `investment_clearing` equity account so ledger cash stays correct without
   double-counting securities. The clearing account is excluded from net worth.
-- Net worth = ledger asset/liability balances + securities market value. Broker cash is already in
+- Net worth = private asset/liability balances + securities market value. Broker cash is already in
   the ledger, so do not add it again.
 - Instrument identity: symbol + exchange, plus ISIN/FIGI when available. Provider symbols live in
   `instrument_aliases`; do not assume one vendor's ticker is global.
@@ -244,7 +274,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 - External cash flows are deposits and withdrawals only. Dividends, interest, fees, and trades are
   internal.
 - TWR: chain daily sub-period returns using snapshot market values and external flows. Report TWR in
-  the ledger base currency; FX effects are included. Daily granularity is an approximation for
+  the user's base currency; FX effects are included. Daily granularity is an approximation for
   intraday flows.
 - Snapshots store `market_value`, `cash_value`, `cost_basis`, `net_external_flow`, and
   `is_complete`. Missing prices carry forward the last close; mark the snapshot incomplete and warn
@@ -253,7 +283,7 @@ The base legs sum to zero and each account holds the correct currency balance.
   Handle no-solution and multiple-root cases; test against known answers.
 - Aggregate snapshots (`scope='portfolio'`) are computed after broker snapshots. Use partial unique
   indexes because PostgreSQL treats NULLs as distinct in a normal unique constraint.
-- Rebalancing: target allocation per ledger and asset class, current value across brokers, drift,
+- Rebalancing: target allocation per user and asset class, current value across brokers, drift,
   suggested buy/sell amounts. Honor a cash buffer, drift threshold, and minimum trade size. The
   engine suggests; it never executes trades.
 
@@ -273,14 +303,15 @@ The base legs sum to zero and each account holds the correct currency balance.
 ### 5.1 Internationalization
 
 - English and `zh-Hans` through ARB files; adding a locale requires only new ARB files.
-- The API returns ISO 8601 dates, UTC timestamps, ISO currency codes, and money as strings, never
-  localized prose. Errors carry a stable code and params, for example
+- The API returns ISO 8601 dates, UTC timestamps, ISO currency or crypto asset codes, and money as
+  strings, never localized prose. Errors carry a stable code and params, for example
   `{ "error": { "code": "auth.invalid_credentials", "params": {} } }`; the client owns the message.
 - The client uses `flutter_localizations`, `gen_l10n`, and `intl`, with no hardcoded strings and no
   string concatenation. Currency symbols, grouping, separators, and date order come from the locale,
   and amount input accepts the locale's decimal separator.
-- `user_settings.locale`, `user_settings.timezone`, and `ledger.base_currency` are separate concerns;
-  `display_currency` is optional for cross-ledger dashboards.
+- `user_settings.locale`, `user_settings.timezone`, `users.base_currency`, and `books.base_currency`
+  are separate concerns: user base currency values private net worth and new books, while each book's
+  base currency values its own reports.
 - Default categories carry stable keys (`category.food`) that the client localizes; user-created
   names are never translated.
 - Category and payee names stay in plain text columns for full-text and pinyin search. Insets and
@@ -289,8 +320,8 @@ The base legs sum to zero and each account holds the correct currency balance.
 ### 5.2 Time and dates
 
 - `user_settings.timezone` is an IANA zone. Set it at registration from the device, default `UTC`.
-- `ledger_transactions.date` is a `DATE` in the user's local calendar. It is not a timestamp and must
-  not shift when the server timezone changes.
+- `transactions.date` is a `DATE` in the user's local calendar. It is not a timestamp and must not
+  shift when the server timezone changes.
 - `created_at` and `updated_at` are `timestamptz` in UTC.
 - Recurring rules and budget periods are evaluated in the user's timezone. Daily jobs run hourly or
   at a fixed UTC time and compute "today" per user.
@@ -326,7 +357,7 @@ The normative rules for paths, payloads, pagination, errors, idempotency, and ve
 recorded departures. The design-level constraints that shape them:
 
 - Success responses are plain resources; lists use `items` and `next_cursor`.
-- Money and quantities are strings; currency is a separate field.
+- Money and quantities are strings; currency or crypto asset code is a separate field.
 - Errors carry a stable code and params; the client localizes by code and never parses `message`.
 - Transactions use cursor pagination by `(date, created_at, id)`. Config lists may use `limit` and
   `offset`.
@@ -346,7 +377,7 @@ recorded departures. The design-level constraints that shape them:
 - Full export covers JSON with a schema version, plus CSV for transactions.
 - Backups: a documented `pg_dump` and restore procedure, verified by a restore drill. A finance app
   without a restore path is not self-hosted, it is hostage.
-- Account deletion exports first, then removes the user and their ledgers.
+- Account deletion exports first, then removes the user's books, private accounts, and portfolio.
 
 ### 5.6 Observability
 
@@ -360,8 +391,8 @@ recorded departures. The design-level constraints that shape them:
 - The client generates UUIDs; the server treats a repeated UUID as the same entity, so retries never
   duplicate. The outbox is ordered and retried with backoff, and a queued split is one atomic
   request.
-- On reconnect the client pushes the outbox, then refreshes the ledger. There is no offline conflict
-  resolution.
+- On reconnect the client pushes the outbox, then refreshes the books and private accounts. There is
+  no offline conflict resolution.
 - Local data lives in Drift/SQLite with tokens in secure storage; a lost device's session can be
   revoked server-side.
 
@@ -369,10 +400,12 @@ recorded departures. The design-level constraints that shape them:
 
 ## 6. Decisions
 
-1. Expense tracking, group splits, and portfolio management share one ledger.
-2. Personal, shared, and household ledgers; `ledger_access` scopes every query.
+1. Expense tracking, group splits, and portfolio management share one private per-user asset pool.
+2. Books partition transactions, categories, budgets, and reports; shared books let members
+   collaborate while each member keeps their own accounts and balances private.
 3. Offline creates only, with client UUIDs and an outbox; no offline edits, voids, or settlements.
-4. Foreign-currency accounts are valued in the base currency; FX impact is a memo, never a posting.
+4. Foreign-currency and crypto accounts hold native balances; book reports use historical posting
+   base values and FX impact is a memo, never a posting.
 5. Metadata edits in place; money, account, or date changes reverse and replace; delete is a void.
 6. Average cost basis with a complete trade log, so FIFO lots can be replayed.
 7. The Firebase app has no production data to migrate; it is a UI reference.
@@ -380,3 +413,5 @@ recorded departures. The design-level constraints that shape them:
 9. iOS, Android, desktop, and web; the API stays client-agnostic.
 10. Single-user self-host: first run creates the admin, registration closes, schema stays multi-user.
 11. Refunds are linked transactions with negative postings; a full cancellation is a reversal.
+12. Crypto assets are ledger account currencies with native decimal precision and `NUMERIC(38,18)`
+    storage; portfolio securities use instruments and quantities.

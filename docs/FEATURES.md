@@ -5,9 +5,11 @@ multi-broker portfolio management. It is API-first, localized, and built on a do
 
 ## 1. Scope
 
-Expense tracking and portfolio management share one ledger. The app runs as a single-user self-host
-on a multi-user schema with `ledger_access` scoping every financial row. Offline writes are
-append-only creates of transactions and splits.
+Expense tracking and portfolio management share one private per-user asset pool. Books partition
+transactions, categories, budgets, and reports, and shared books let members collaborate without
+sharing accounts or balances. The app runs as a single-user self-host on a multi-user schema with
+account ownership and `book_members` roles enforced on every query. Offline writes are append-only
+creates of transactions and splits.
 
 ## 2. Foundation
 
@@ -15,12 +17,13 @@ append-only creates of transactions and splits.
   currency, with no hardcoded strings. The backend returns error codes, not localized prose.
 - **Timezone and dates:** IANA timezone in settings; transaction `date` is a local `DATE`;
   timestamps are UTC.
-- **Money contract:** `Decimal`/`NUMERIC`, money as JSON strings, currency minor units,
-  largest-remainder splits, one rounding mode.
+- **Money contract:** `Decimal`/`NUMERIC(38,18)`, money as JSON strings, per-currency and
+  per-asset decimals, crypto precision, largest-remainder splits, one rounding mode.
 - **Idempotency:** client-generated UUIDs for transactions and accounts; retries cannot double-post.
 - **Offline create queue:** Drift local store and an append-only outbox for new transactions and
   splits.
-- **Ledger scope:** `ledger_access` on every query; authorization tests deny cross-ledger access.
+- **Book and asset scope:** private accounts belong to one user; book-scoped rows require membership;
+  authorization tests deny cross-user private asset access and cross-book category postings.
 - **Immutable ledger:** metadata edits in place, money changes via reversal, delete is a void, and an
   audit trail for admin actions.
 - **Export and backup:** full JSON export with a schema version, CSV transactions, and a tested
@@ -39,25 +42,28 @@ append-only creates of transactions and splits.
 - First-run admin setup and registration closure after the first user
 - `/me`, logout, logout all sessions
 - Refresh token rotation and reuse detection
-- User settings: locale, timezone, display currency, theme, fiscal year
+- User settings: locale, timezone, base currency, theme, fiscal year
 - Admin user management and password reset via CLI
 - Rate limiting on login and registration
 - Delete account with export-first confirmation
 - 2FA
 
-### Ledger core
+### Books and ledger core
 
-- Account CRUD: asset, liability, income, expense, equity
-- Hierarchical categories (`parent_id`)
+- Private account CRUD: asset, liability, equity, with currency or crypto asset code
+- Book CRUD, archive, and base currency
+- Shared books: invite members with owner, editor, or viewer roles; members contribute using their
+  own private accounts without seeing other members' balances
+- Book category CRUD: income and expense categories, hierarchical with `parent_id`
 - Transaction and posting creation with the zero-sum invariant
 - Balance calculation per account
-- Net worth
-- Transfers between accounts
-- Tags
-- Void/reversal flow
+- Net worth in the user's base currency
+- Transfers between private accounts across all books
+- Tags scoped to a book
+- Void/reversal flow; creator-only transaction changes in shared books
 - Refunds linked to the original transaction, with full cancellation as a reversal
-- Ledger switcher and ledger settings
-- Default chart of accounts for new ledgers, with stable category keys
+- Book switcher and book settings
+- Default chart of categories for new books, with stable category keys
 
 ### Expense UX
 
@@ -65,20 +71,20 @@ append-only creates of transactions and splits.
 - Cursor pagination
 - Transaction detail
 - Add/edit transaction with calculator input and locale-aware amount parsing
-- Category management
+- Book category management
 - Tag management
 - Quick entry and payee autocomplete
 
 ### Group splits
 
-- Contacts
+- Book-scoped contacts
 - Split groups and members
 - Split entry: equal, custom, percentage
-- Receivable tracking per contact
+- Receivable tracking per contact using the payer's private accounts
 - Partial settlement and settlement allocation
 - Write-off flow
 - Receivables dashboard
-- Multi-currency splits and settlements
+- Multi-currency and crypto splits and settlements
 
 ### Recurring transactions
 
@@ -96,19 +102,20 @@ append-only creates of transactions and splits.
 - Rollover and custom period start
 - Email/push notifications
 
-### Multi-currency
+### Multi-currency and crypto
 
+- Currency metadata table with fiat and crypto assets and native decimal precision
 - FX rate storage with source and manual override
 - FX rate lookup with nearest-prior fallback
-- Foreign-currency accounts with balances in their own currency
-- `base_amount` and the rate used on every posting
-- Base-currency reports and net worth
+- Foreign-currency and crypto accounts with balances in their own currency or crypto units
+- `base_amount` in the book base currency and the rate used on every posting
+- Book reports in the book base currency; private net worth in the user base currency
 - FX impact shown as a report memo, not a ledger posting
-- Foreign-currency splits and settlements
+- Multi-currency and crypto splits and settlements
 
 ### Credit cards
 
-- Credit card account as a liability
+- Credit card account as a liability, including fiat, stablecoin, and crypto-denominated cards
 - Payment as a transfer
 - Outstanding balance
 - Statement cycles, due dates, minimum payment
@@ -117,13 +124,13 @@ append-only creates of transactions and splits.
 
 ### Portfolio core
 
-- Broker account CRUD
+- Broker account CRUD for the user's private asset pool
 - Instrument CRUD with symbol, exchange, currency, ISIN/FIGI
 - Provider symbol aliases
 - Investment transactions: buy, sell, dividend, interest, fee, deposit, withdrawal, transfer
-- Holdings derived from trades across all brokers
+- Holdings derived from trades across all of the user's brokers
 - Average cost basis, backed by a complete trade log
-- Ledger cash linkage and investment clearing account
+- Private account cash linkage and investment clearing account
 - Manual price entry
 
 ### Market data
@@ -165,8 +172,8 @@ append-only creates of transactions and splits.
 - i18n setup, English and `zh-Hans` strings, locale selection
 - Light/dark theme from design tokens
 - Auth screens, first-run setup, session restore
-- Ledger switcher
-- Accounts, categories, transactions, splits
+- Book switcher and shared-book membership management
+- Private accounts, book categories, transactions, splits
 - Portfolio and reports
 - Offline read cache and append-only outbox for new transactions and splits
 - iOS, Android, web, and desktop builds
@@ -198,11 +205,14 @@ append-only creates of transactions and splits.
 - 2FA, OIDC/SSO, API keys, session management
 - Calendar view
 - Full-text and pinyin search
-- Shared/household ledgers
+- Shared books and collaborator roles
+- Household and travel books without sharing private accounts
 
 ## 8. Differentiators
 
-1. One double-entry ledger for expenses, receivables, cash, and investments.
+1. One private double-entry asset pool shared across books for expenses, receivables, cash, crypto,
+   and investments.
 2. Group splitting where only your share is an expense and settlements never become income.
-3. Multi-broker portfolio with TWR/XIRR and rebalancing suggestions.
-4. Self-hosted, API-first, i18n-ready, with a real export path.
+3. Collaborative shared books that keep each member's accounts and balances private.
+4. Multi-broker portfolio with TWR/XIRR and rebalancing suggestions.
+5. Self-hosted, API-first, i18n-ready, with a real export path.

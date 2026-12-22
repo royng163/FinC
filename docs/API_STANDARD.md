@@ -25,10 +25,12 @@ documentation; otherwise this file wins.
 ## URLs
 
 - Resources are plural nouns: `/transactions`, `/accounts`, `/split-groups`.
-- Financial resources are nested under their ledger, at most two levels deep:
-  `/api/v1/ledgers/{ledger_id}/transactions/{transaction_id}`.
+- Book-scoped resources are nested under their book, at most two levels deep:
+  `/api/v1/books/{book_id}/transactions/{transaction_id}`.
+- Private user resources are not nested under a book: `/api/v1/accounts/{account_id}/balance`,
+  `/api/v1/broker-accounts/{broker_account_id}`.
 - Deeper relations use a query filter instead of a deeper path, for example
-  `/api/v1/ledgers/{id}/transactions?account_id=...`.
+  `/api/v1/books/{id}/transactions?account_id=...`.
 - IDs in paths are UUID strings. Clients never send a numeric or slug identifier.
 - Non-CRUD state changes use an action sub-path: `POST /accounts/{id}/archive`,
   `POST /budgets/{id}/close`. Actions never carry a request body unless they need parameters.
@@ -75,7 +77,7 @@ documentation; otherwise this file wins.
 - `204` has no body.
 - Every response field is always present; a nullable field is `null` when unset. Fields are never
   omitted conditionally.
-- Money and quantities are strings, with currency in a separate ISO 4217 field.
+- Money and quantities are strings, with a separate currency or crypto asset code field.
 - IDs are UUID strings.
 - Clients ignore unknown fields so new fields can be added without a version change.
 
@@ -119,8 +121,8 @@ Example collection:
 - Small configuration lists that fit in one screen may use `limit` and `offset` instead of a cursor.
 
 ```
-GET /api/v1/ledgers/{id}/transactions?limit=50
-GET /api/v1/ledgers/{id}/transactions?limit=50&cursor=MjAyNi0wMS0zMXwwMTg...
+GET /api/v1/books/{id}/transactions?limit=50
+GET /api/v1/books/{id}/transactions?limit=50&cursor=MjAyNi0wMS0zMXwwMTg...
 ```
 
 ## Errors
@@ -158,7 +160,7 @@ Validation failures use the same shape:
 ```
 
 - `code` is `context.reason`, lower snake case, and never changes once released. Contexts are
-  `auth`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, and `system`.
+  `auth`, `book`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, and `system`.
 - `message` is an English fallback for logs and unknown clients. Clients never parse it.
 - `params` holds the values a client inserts into its own translated string. It is empty when the
   message has no variables.
@@ -169,7 +171,7 @@ Validation failures use the same shape:
 | `400`  | malformed request the client should fix                                         |
 | `401`  | missing, expired, or invalid access token; sent with `WWW-Authenticate: Bearer` |
 | `403`  | the caller is a member but the role is insufficient                             |
-| `404`  | unknown resource, or a ledger the caller cannot access                          |
+| `404`  | unknown resource, or a book or private account the caller cannot access         |
 | `405`  | method not allowed on this resource                                             |
 | `409`  | state conflict, such as setup already completed                                 |
 | `413`  | request body or upload too large                                                |
@@ -181,11 +183,9 @@ Validation failures use the same shape:
 
 `502` and `504` come from the reverse proxy, not from the API. `410` and `412` are not used:
 financial rows are voided rather than removed, and write concurrency uses idempotency keys rather
-than ETags. A ledger the caller cannot access returns `404`, not `403`, so its existence is not revealed;
-`403` is reserved for a member whose role does not permit the action.
-
-A ledger the caller cannot access returns `404`, not `403`, so its existence is not revealed. `403`
-is reserved for a member whose role does not permit the action.
+than ETags. A book or private account the caller cannot access returns `404`, not `403`, so its
+existence is not revealed; `403` is reserved for a book member whose role does not permit the
+action.
 
 Localization is client-side: the server returns `code` and `params`, and the Flutter client maps the
 code to a string in its ARB files. The server never returns localized prose.
@@ -222,7 +222,7 @@ When an operation cannot finish within the request timeout, the endpoint returns
 operation resource:
 
 ```json
-{ "id": "...", "status": "running", "resource": "/api/v1/ledgers/.../imports/..." }
+{ "id": "...", "status": "running", "resource": "/api/v1/books/.../imports/..." }
 ```
 
 The client polls `GET /api/v1/operations/{id}` until `status` is `succeeded` or `failed`. This
