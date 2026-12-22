@@ -28,7 +28,7 @@ documentation; otherwise this file wins.
 - Book-scoped resources are nested under their book, at most two levels deep:
   `/api/v1/books/{book_id}/transactions/{transaction_id}`.
 - Private user resources are not nested under a book: `/api/v1/accounts/{account_id}/balance`,
-  `/api/v1/broker-accounts/{broker_account_id}`.
+  `/api/v1/net-worth`, `/api/v1/fx-rates`, `/api/v1/broker-accounts/{broker_account_id}`.
 - Deeper relations use a query filter instead of a deeper path, for example
   `/api/v1/books/{id}/transactions?account_id=...`.
 - IDs in paths are UUID strings. Clients never send a numeric or slug identifier.
@@ -160,7 +160,7 @@ Validation failures use the same shape:
 ```
 
 - `code` is `context.reason`, lower snake case, and never changes once released. Contexts are
-  `auth`, `book`, `ledger`, `splits`, `portfolio`, `marketdata`, `reporting`, and `system`.
+  `auth`, `book`, `ledger`, `fx`, `splits`, `portfolio`, `marketdata`, `reporting`, and `system`.
 - `message` is an English fallback for logs and unknown clients. Clients never parse it.
 - `params` holds the values a client inserts into its own translated string. It is empty when the
   message has no variables.
