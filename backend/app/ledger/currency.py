@@ -1,0 +1,5 @@
+from __future__ import annotations
+
+CURRENCY_CODE_PATTERN = r"^[A-Z0-9]{3,12}$"
+DEFAULT_BASE_CURRENCY = "USD"
+MAX_CURRENCY_CODE_LENGTH = 12

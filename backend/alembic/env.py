@@ -9,6 +9,11 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 import app.auth.models  # noqa: F401
+import app.ledger.accounts.models  # noqa: F401
+import app.ledger.books.models  # noqa: F401
+import app.ledger.currencies.models  # noqa: F401
+import app.ledger.tags.models  # noqa: F401
+import app.ledger.transactions.models  # noqa: F401
 from app.core.config import settings
 from app.core.database import Base
 

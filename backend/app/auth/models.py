@@ -10,7 +10,7 @@ from app.core.database import Base
 
 
 class User(Base):
-    """Account that can authenticate and own ledgers."""
+    """Account that can authenticate and own books and private assets."""
 
     __tablename__ = "users"
 
@@ -18,6 +18,13 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    base_currency: Mapped[str] = mapped_column(
+        String(12),
+        ForeignKey("currencies.code", ondelete="RESTRICT"),
+        nullable=False,
+        default="USD",
+        server_default="USD",
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
