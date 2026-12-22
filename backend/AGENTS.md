@@ -4,16 +4,24 @@ Repo-wide rules live in the root `AGENTS.md`; this file covers `backend/` only.
 
 ## Layout
 
-- `app/main.py`: app factory, CORS, `/health`.
-- `pyproject.toml`: dependency set.
-
-Auth, core helpers, migrations, and tests are absent on `master`; only `main.py` exists under
-`app/`.
+- `app/` follows bounded contexts; each context uses aggregate packages with router, schemas,
+  service, and models separated by responsibility.
+- `app/ledger/` contains the accounting domain: books and members, private accounts, book
+  categories, currencies, transactions and postings, tags, balances, and FX rates.
+- `alembic/versions/` holds schema migrations. Run migrations instead of `create_all`.
+- `tests/` contains unit tests and integration tests marked `integration`; integration tests use
+  PostgreSQL through testcontainers and skip when Docker is unavailable.
 
 ## Working here
 
-Run commands from `backend/` (see the root `AGENTS.md` Commands section). No CI is configured, so
-run `ruff check`, `ruff format --check`, `mypy app`, and `pytest` locally before merging.
+Run commands from `backend/` (see the root `AGENTS.md` Commands section). Run `ruff check`,
+`ruff format --check`, `mypy app tests`, and `pytest` locally before merging.
 
-Money is `Decimal` mapped to PostgreSQL `NUMERIC`, never float. Schema changes are Alembic
-migrations, not `create_all`.
+Money is `Decimal` mapped to PostgreSQL `NUMERIC(38,18)`, never float. Use `localcontext` with
+raised precision for multiplication and quantization, and quantize with the currency or asset
+decimals from `currencies`. Response money fields use `MoneyString` so JSON output stays a fixed
+decimal string.
+
+SQLAlchemy models carry schema only; use `mapped_column(..., doc=...)` for non-obvious field
+semantics. Private account ownership and `book_members` roles are enforced on every query;
+shared-book responses hide other members' private account identifiers.

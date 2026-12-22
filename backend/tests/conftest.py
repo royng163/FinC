@@ -68,8 +68,12 @@ def app(database_url: str) -> FastAPI:
 
 
 @pytest.fixture(autouse=True)
-async def clean_database(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Empty both auth tables after every test."""
+async def clean_database(request: pytest.FixtureRequest) -> AsyncGenerator[None, None]:
+    """Empty user-owned financial tables after every integration test."""
+    if request.node.get_closest_marker("integration") is None:
+        yield
+        return
+    app = request.getfixturevalue("app")
     yield
     async with app.state.test_engine.begin() as connection:
         await connection.execute(text("TRUNCATE refresh_sessions, users CASCADE"))

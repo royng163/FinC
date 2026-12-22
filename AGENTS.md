@@ -1,7 +1,7 @@
 # FinC Project Rules
 
 Canonical instructions for code agents. Coding agents load this file directly from the repo root, so
-keep it authoritative and update its current-state section whenever the repo shape changes.
+keep it authoritative.
 
 ## What this is
 
@@ -27,17 +27,6 @@ tree. Repo-wide rules in this file always apply.
 - `docs/SELF_HOSTING.md`: deployment, upgrades, backups
 - `CONTRIBUTING.md`: setup, branches, commits, pull requests
 
-## Current state
-
-Keep this section honest; update it when the repo changes.
-
-- Backend: FastAPI app factory with `/health` and `/ready` only. Auth, ledger, splits, portfolio,
-  market data, and reporting are not implemented.
-- Client: not scaffolded; `client/` holds only `AGENTS.md`. The old Flutter/Firebase app on
-  `legacy/firebase-version` is a UI reference.
-- Deploy: Compose runs the API and Caddy; migrations run separately. Redis and the SAQ worker are
-  separate services. Integration tests need Docker.
-
 ## Commands
 
 Backend, from `backend/`:
@@ -57,23 +46,26 @@ Client, from `client/`: `flutter analyze`, `flutter test`, `dart run build_runne
 
 ## Invariants (never violate)
 
-1. **Double-entry**: every transaction's postings balance in base currency (`sum(base_amount) = 0`).
-   Money is `Decimal` and PostgreSQL `NUMERIC`, never float. Every posting stores its currency,
-   `base_amount`, and the FX rate used.
-2. **Ledger scope**: every financial row belongs to a ledger. Resolve the active ledger and verify
-   membership on every query. `user_id` alone is not sufficient once shared or household ledgers
-   exist.
+1. **Double-entry**: every transaction's postings balance in the book base currency
+   (`sum(base_amount) = 0`). Money is `Decimal` and PostgreSQL `NUMERIC(38,18)`, never float.
+   Every posting stores its currency, `base_amount`, and the FX rate used. Per-currency decimals
+   come from `currencies`.
+2. **Scope and privacy**: private balance accounts and portfolio data belong to one user. Books own
+   transactions, categories, tags, budgets, reports, and membership through `book_members`. Shared
+   book members see book transactions while other members' private accounts stay hidden; only the
+   creator may edit, void, reverse, or refund a transaction.
 3. **Portfolio spans brokers**: holdings and allocation queries aggregate across all broker accounts
-   in the ledger.
+   in the user's private asset pool.
 4. **Postings are immutable**: description, payee, note, and tags may be edited in place. Changing an
    amount, account, or date creates a reversal plus a replacement. Delete is a void. Do not expose a
    hard-delete endpoint for financial rows.
 5. **One source of truth per number**: account balances come from postings, receivable balances from
    receivable accounts, and portfolio value from positions and prices. Do not store a second cached
    copy without a rebuild path.
-6. **No FX accounting**: foreign-currency accounts hold balances in their own currency and
-   `base_amount` at the transaction rate. Do not post revaluation or realized/unrealized FX entries;
-   show FX impact as a report memo.
+6. **No FX accounting**: foreign-currency and crypto accounts hold balances in their own currency
+   and `base_amount` at the transaction rate. Do not post revaluation or realized/unrealized FX
+   entries; show FX impact as a report memo. Manual FX rates and global rate history live in
+   `fx_rates`; exact transaction rates live on postings.
 7. **Offline is append-only**: the client may queue new transactions and splits. Offline edits, voids,
    settlements, and conflict resolution are out of scope. Server-side duplicate UUIDs are idempotent.
 
@@ -82,7 +74,8 @@ Client, from `client/`: `flutter analyze`, `flutter test`, `dart run build_runne
 ```
 backend/app/core/         config, security, database session, dependencies
 backend/app/auth/         users, registration, login, refresh sessions
-backend/app/ledger/       accounts, categories, transactions, postings, budgets, recurring, FX
+backend/app/ledger/       books, accounts, categories, currencies, transactions, postings, tags,
+                          balances, FX
 backend/app/splits/       contacts, split groups, split details, settlements
 backend/app/portfolio/    brokers, instruments, trades, holdings, performance, rebalancing
 backend/app/marketdata/   provider interface, adapters, price cache
@@ -95,7 +88,10 @@ backend/app/worker/       scheduled jobs (recurring, prices, snapshots)
 Paths, payloads, pagination, and errors follow `docs/API_STANDARD.md`.
 
 - Base path `/api/v1`, Bearer access token.
-- Money values are JSON strings (`"100.50"`), never JSON floats. Include a separate currency code.
+- Book-scoped resources use `/api/v1/books/{book_id}/...`; private user resources use
+  `/api/v1/accounts` and `/api/v1/fx-rates`.
+- Money and quantities are fixed-decimal JSON strings, never JSON floats. Include a separate
+  currency or crypto asset code.
 - Errors carry a stable machine code plus an English fallback, so clients can localize without
   parsing messages.
 - Transaction lists use cursor pagination (`limit`, `cursor`, `next_cursor`). Small config lists may

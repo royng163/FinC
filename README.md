@@ -1,26 +1,18 @@
 # FinC
 
 Self-hosted personal finance app: expense tracking with group bill splitting, plus portfolio
-management across brokers. One double-entry ledger keeps expenses, receivables, cash, and
-investments consistent.
+management across brokers. One private double-entry asset pool keeps expenses, receivables, cash,
+crypto, and investments consistent, partitioned into books for separate reporting and collaboration.
 
-## Status
+## Features
 
-Early foundation. What exists today:
-
-- FastAPI backend with first-run admin setup, login, refresh token rotation, logout, and Argon2 hashing
-- PostgreSQL `users` and `refresh_sessions` tables with Alembic migrations
-- Auth and security tests; integration tests use a real PostgreSQL container
-- CI for lint, types, tests, migrations, and the Docker build
-
-Not built yet: ledger core, splits, portfolio, market data, reporting, background worker, Flutter
-client. The earlier Flutter/Firebase app is preserved on `legacy/firebase-version` for UI reference;
-it is not the current client.
-
-## What it will do
-
-- **Expense tracking**: accounts, hierarchical categories, income/expense/transfers, tags, budgets,
-  recurring transactions, multi-currency.
+- **Expense tracking**: private asset, liability, and equity accounts; book-scoped hierarchical
+  categories; income, expense, and transfers; tags; budgets; recurring transactions; multi-currency
+  and crypto accounts.
+- **Books and sharing**: create books for separate purposes such as personal, travel, renovation, or
+  portfolio tracking. Books share the user's private asset pool. Shared books let members
+  collaborate on transactions and book settings while each member keeps their own accounts and
+  balances private.
 - **Group splitting**: pay a group bill; only your share is an expense, the rest is a receivable.
   Settlements do not create income.
 - **Portfolio**: multiple brokers, instruments, trades, holdings, cost basis, market prices,
@@ -66,7 +58,7 @@ uv run pytest
 
 ```
 backend/   FastAPI app, Alembic migrations, tests
-client/    Flutter app (not scaffolded yet)
+client/    Flutter app
 deploy/    Docker Compose, Caddy, env example
 docs/      System design, data model, features, delivery
 ```
