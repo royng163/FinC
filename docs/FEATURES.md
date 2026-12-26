@@ -71,6 +71,8 @@ creates of transactions and splits.
 - Cursor pagination
 - Transaction detail
 - Add/edit transaction with calculator input and locale-aware amount parsing
+- Transaction flag to exclude a transaction from spending, income, budget, cashflow, and rebate
+  reports
 - Book category management
 - Tag management
 - Quick entry and payee autocomplete
@@ -113,12 +115,41 @@ creates of transactions and splits.
 - FX impact shown as a report memo, not a ledger posting
 - Multi-currency and crypto splits and settlements
 
+### Account billing
+
+- Billing profile for accounts with statement cycles: statement closing day, due day rule, payment
+  formula, and holiday calendar
+- Statement month as the account billing cycle, showing period dates, closing date, due date,
+  statement balance, payments made before the due date, remaining due, current balance, and
+  statement spending
+- Due day configured as a fixed day of month or a number of days after closing; due dates on
+  weekends or public holidays roll to the next business day
+- Statements computed from postings on demand
+
 ### Credit cards
 
 - Credit card account as a liability, including fiat, stablecoin, and crypto-denominated cards
+- Card belongs to one user; only the owner can post to or view the card, statements, rules, and
+  estimates
+- Card profile with credit limit and available credit
 - Payment as a transfer
-- Outstanding balance
-- Statement cycles, due dates, minimum payment
+- Rebate rules per card and book expense category, including categories across books the card owner
+  can access
+- A transaction split across multiple expense categories attributes the full card posting to one
+  dominant category, chosen by highest applicable rebate rate, then largest spend share on a tie
+- Rebate percentage, effective dates, cap per accrual period, and minimum spend per transaction or
+  per rule accrual period
+- Zero-percent rules override a parent rule to opt a category out of rebate; transactions that
+  should not earn rebate use a category with no rule or a 0% rule
+- Parent category rebate rules cover descendant categories; the most specific matching rule wins
+- A parent rule's minimum period spend includes eligible spend from descendant categories,
+  including spend resolved to a more specific child rule
+- Each rule's cap applies only to rebate estimated by that rule
+- Rebate rules use either the statement cycle or calendar month as their accrual period
+- A transaction with any linked refund or reversal is excluded from rebate estimates; refund and
+  reversal transactions are not eligible spend
+- Rebate estimates computed from postings and rules, with category and transaction breakdown; actual
+  rebates recorded as normal card transactions
 
 ## 4. Portfolio
 

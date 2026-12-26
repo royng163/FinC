@@ -26,7 +26,7 @@ Requirements: Docker, Python 3.12+, [uv](https://docs.astral.sh/uv/).
 ```bash
 # 1. Database (defaults match deploy/docker-compose.yml)
 cd deploy
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
+docker compose -f docker-compose.yml up -d db
 
 # 2. Backend
 cd ../backend
@@ -60,7 +60,7 @@ uv run pytest
 backend/   FastAPI app, Alembic migrations, tests
 client/    Flutter app
 deploy/    Docker Compose, Caddy, env example
-docs/      System design, data model, features, delivery
+docs/      System design, data model, features, API standard, self-hosting
 ```
 
 ## Docs

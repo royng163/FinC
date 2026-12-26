@@ -145,9 +145,9 @@ Table names are plural snake_case. Column-level definitions for every table are 
    currencies are balanced in `base_amount`; they do not require per-currency clearing.
 3. Asset, liability, and equity accounts belong to one user, require a currency, and hold balances
    in that currency. Income and expense categories belong to one book and are currency-agnostic.
-4. Postings are immutable. Description, payee, note, and tags may be edited in place. Changing an
-   amount, account, or date creates a reversal plus a replacement transaction. Removing a
-   transaction is a void (`voided_at`), never a hard delete.
+4. Postings are immutable. Description, payee, note, tags, and `exclude_from_reports` may be edited
+   in place. Changing an amount, account, or date creates a reversal plus a replacement
+   transaction. Removing a transaction is a void (`voided_at`), never a hard delete.
 5. Every balance change goes through the ledger service, including portfolio cash movements.
 6. Balance-account postings reference the transaction creator's private accounts; category postings
    reference the transaction's book. A book member cannot see or use another member's private
@@ -155,6 +155,9 @@ Table names are plural snake_case. Column-level definitions for every table are 
 7. One receivable account per contact and currency; one budget per category, period, and start date;
    one generated occurrence per recurring rule and scheduled date; one price per instrument, date,
    and source.
+8. `transactions.exclude_from_reports` excludes a transaction from spending, income, budget,
+   cashflow, and credit card rebate reports without changing postings, balances, or net worth. A
+   linked refund of an excluded transaction is also excluded.
 
 ---
 
@@ -248,7 +251,56 @@ The base legs sum to zero and each account holds the correct currency balance.
 - Editing a rule affects future occurrences only. Generated transactions are ordinary transactions;
   editing or voiding one does not change the rule.
 
-### 4.5 Portfolio
+### 4.5 Account billing, credit cards, and rebates
+
+- An account billing profile records the statement closing day, due day rule, payment formula, and
+  holiday calendar for any private account with billing cycles, such as a credit card or loan. One
+  billing profile exists per account.
+- The statement month is the account billing cycle. A statement period starts after the previous
+  closing date and ends on the closing date; the closing day clamps to the last day of shorter
+  months. The due date uses either a fixed day of month or an offset after closing; a due date that
+  falls on a weekend or public holiday in the profile's holiday calendar rolls to the next business
+  day. Payment is a configured formula, such as a credit card minimum payment percentage with an
+  optional floor.
+- Current balance is the sum of non-voided postings on the account; for a liability account,
+  outstanding debt is the negated balance. Statement balance is the account balance at the closing
+  date; statement spending is purchases net of refunds in the statement period. A card payment
+  reduces the statement balance due only when posted after the closing date and on or before the due
+  date; payments after the due date do not change that statement.
+- A credit card is a private user liability account in its native currency, including crypto and
+  stablecoin cards. A card belongs to one user; only the owner can post to or view the card,
+  statements, rules, and estimates. Its card profile records the credit limit; available credit is
+  credit limit minus current balance.
+- Rebate rules belong to one card and one book expense category. Rules may reference categories from
+  any book the card owner can access; shared-book members never see card profile, rules, or
+  estimates.
+- A rebate rule sets an effective date range, a percentage between 0 and 100, an accrual period, an
+  optional cap per accrual period, an optional minimum transaction amount, and an optional minimum
+  spend per accrual period. The accrual period is the statement cycle or the calendar month; caps
+  and thresholds reset per accrual period. A 0% rule overrides a parent rule and produces no rebate.
+- A parent category rule covers descendant categories. The most specific matching rule wins and
+  rules do not stack. A parent rule's minimum period spend includes eligible spend from descendant
+  categories, including spend resolved to a more specific child rule. Each rule's cap applies only
+  to rebate estimated by that rule.
+- Eligible spend comes from card postings matched to expense category postings. Payments and
+  transfers without an expense category are excluded, and voided transactions are excluded.
+  Transactions flagged `exclude_from_reports` are excluded from rebate estimates. A transaction
+  with any linked refund or reversal is excluded from rebate estimates, including partial refunds
+  and refunds posted in a later accrual period; refund and reversal transactions are not eligible
+  spend. Transactions that should not earn rebate use a category with no rule or a 0% rule.
+- A transaction split across multiple expense categories resolves each category through the
+  category hierarchy, then attributes the full card posting to one dominant category, chosen by
+  highest applicable rebate rate, then largest spend share on a tie.
+- Transactions below a rule's minimum transaction amount are excluded from rebate and period
+  threshold spend. If eligible spend is below the minimum period spend, the rule pays no rebate;
+  once the threshold is met, the rebate applies to all eligible spend.
+- Rebate estimates use Decimal arithmetic and round half-up to the card currency's decimals once per
+  rule and accrual period. Estimates are derived memos from postings and rules, not ledger postings;
+  an actual rebate is recorded as a normal card credit transaction.
+- Account statements and rebate estimates are computed on demand. Changing billing settings or
+  rule effective dates changes recomputed estimates; no statement snapshot is stored.
+
+### 4.6 Portfolio
 
 - Holdings are derived from `investment_transactions`: sum quantity by instrument across all broker
   accounts in the user's asset pool. The same instrument can be held at multiple brokers.
@@ -269,7 +321,7 @@ The base legs sum to zero and each account holds the correct currency balance.
 - Dividends store gross, taxes, and net. The ledger mirror is `Broker Cash +net`, `Tax Expense +tax`,
   `Dividend Income -gross`.
 
-### 4.6 Performance and rebalancing
+### 4.7 Performance and rebalancing
 
 - External cash flows are deposits and withdrawals only. Dividends, interest, fees, and trades are
   internal.
@@ -287,7 +339,7 @@ The base legs sum to zero and each account holds the correct currency balance.
   suggested buy/sell amounts. Honor a cash buffer, drift threshold, and minimum trade size. The
   engine suggests; it never executes trades.
 
-### 4.7 Market data
+### 4.8 Market data
 
 - `MarketDataProvider` interface with `get_quote` and `get_historical`, backed by one free adapter.
 - Manual price entry is always available and takes precedence for that date. A nightly job must not
@@ -415,3 +467,5 @@ recorded departures. The design-level constraints that shape them:
 11. Refunds are linked transactions with negative postings; a full cancellation is a reversal.
 12. Crypto assets are ledger account currencies with native decimal precision and `NUMERIC(38,18)`
     storage; portfolio securities use instruments and quantities.
+13. Credit card rebate rules use the most specific matching category rule; rebate estimates are
+    derived memos from postings and rules, not ledger postings.

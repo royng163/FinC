@@ -7,7 +7,8 @@ Repo-wide rules live in the root `AGENTS.md`; this file covers `backend/` only.
 - `app/` follows bounded contexts; each context uses aggregate packages with router, schemas,
   service, and models separated by responsibility.
 - `app/ledger/` contains the accounting domain: books and members, private accounts, book
-  categories, currencies, transactions and postings, tags, balances, and FX rates.
+  categories, currencies, transactions and postings, tags, balances, FX rates, account billing,
+  credit cards, and rebate rules.
 - `alembic/versions/` holds schema migrations. Run migrations instead of `create_all`.
 - `tests/` contains unit tests and integration tests marked `integration`; integration tests use
   PostgreSQL through testcontainers and skip when Docker is unavailable.

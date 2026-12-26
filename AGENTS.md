@@ -75,7 +75,7 @@ Client, from `client/`: `flutter analyze`, `flutter test`, `dart run build_runne
 backend/app/core/         config, security, database session, dependencies
 backend/app/auth/         users, registration, login, refresh sessions
 backend/app/ledger/       books, accounts, categories, currencies, transactions, postings, tags,
-                          balances, FX
+                          balances, FX, account billing, credit cards, rebate rules
 backend/app/splits/       contacts, split groups, split details, settlements
 backend/app/portfolio/    brokers, instruments, trades, holdings, performance, rebalancing
 backend/app/marketdata/   provider interface, adapters, price cache
@@ -89,7 +89,7 @@ Paths, payloads, pagination, and errors follow `docs/API_STANDARD.md`.
 
 - Base path `/api/v1`, Bearer access token.
 - Book-scoped resources use `/api/v1/books/{book_id}/...`; private user resources use
-  `/api/v1/accounts` and `/api/v1/fx-rates`.
+  `/api/v1/accounts`, `/api/v1/credit-cards`, and `/api/v1/fx-rates`.
 - Money and quantities are fixed-decimal JSON strings, never JSON floats. Include a separate
   currency or crypto asset code.
 - Errors carry a stable machine code plus an English fallback, so clients can localize without

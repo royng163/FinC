@@ -29,6 +29,11 @@ documentation; otherwise this file wins.
   `/api/v1/books/{book_id}/transactions/{transaction_id}`.
 - Private user resources are not nested under a book: `/api/v1/accounts/{account_id}/balance`,
   `/api/v1/net-worth`, `/api/v1/fx-rates`, `/api/v1/broker-accounts/{broker_account_id}`.
+- Account billing settings and statements are private account resources under
+  `/api/v1/accounts/{account_id}/billing` and `/api/v1/accounts/{account_id}/statements`. Credit card
+  profiles and rebate rules are private user resources under `/api/v1/credit-cards/{account_id}` and
+  `/api/v1/credit-cards/{account_id}/rebate-rules`. Credit card endpoints use the `ledger` error
+  context.
 - Deeper relations use a query filter instead of a deeper path, for example
   `/api/v1/books/{id}/transactions?account_id=...`.
 - IDs in paths are UUID strings. Clients never send a numeric or slug identifier.
