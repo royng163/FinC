@@ -2,7 +2,8 @@
 
 Table names are plural snake_case. Users own private asset, liability, equity, and portfolio
 accounts. Books own transactions, income/expense categories, budgets, recurring rules, contacts,
-and tags. Money, quantity, and FX precision are defined in `SYSTEM_DESIGN.md` section 3.2.
+and tags. Private accounts own their billing profile; credit card accounts own a card profile and
+rebate rules. Money, quantity, and FX precision are defined in `SYSTEM_DESIGN.md` section 3.2.
 
 Each diagram shows the complete column list, keys, and foreign-key relationships for its section.
 Shared reference tables repeat where a foreign key needs them; self-referencing links are noted in
@@ -19,6 +20,13 @@ the diagram cards.
 ## Budgets, recurrence, and FX
 
 ![FinC budgets, recurrence, and FX data model](diagrams/data-model-planning.png)
+
+## Account billing, credit cards, and rebates
+
+Statements and rebate estimates are derived from postings and these rules; no statement or rebate
+snapshot table is stored.
+
+![FinC account billing, credit cards, and rebates data model](diagrams/data-model-billing-cards.png)
 
 ## Splits and contacts
 
